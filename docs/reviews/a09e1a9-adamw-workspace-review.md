@@ -11,8 +11,10 @@
   [修复 G](#修复-g预算系数从-095-改为-09)
 - 第四轮：修复 A–G 已由 `77eeeb4` 合入 `dev-chunk-optimizer`。复核其后的 `c6fd417`，并报告合入后
   发现的问题，见文末 [第四轮复核](#第四轮复核)
+- 第五轮：分支压成单个提交 `a003f3f`。确认第 5、6、7、9 条已修，并就"自动校准是否值这些代码"
+  提出简化方案，见文末 [第五轮复核](#第五轮复核)
 
-下文的行号都以 a09e1a9 为准（第四轮以 c6fd417 为准）；没有写目录的文件都在
+下文的行号都以 a09e1a9 为准（第四轮以 c6fd417 为准，第五轮以 a003f3f 为准）；没有写目录的文件都在
 `src/torchturbo/engine/backends/fsdp2/optimizers/` 下。
 
 ## 结论
@@ -1067,4 +1069,260 @@ def calibrate(trial_oom):
 
 calibrate(trial_oom=False)
 calibrate(trial_oom=True)
+```
+
+---
+
+## 第五轮复核
+
+- 被评审：`origin/dev-chunk-optimizer` 的 `a003f3f`（父 commit `cccd6de`，即当前 `origin/main`）
+- 复核日期：2026-11-30
+- 本节行号以 `a003f3f` 为准
+
+### 分支现状
+
+`dev-chunk-optimizer` 被重写过，`54eeedb` / `77eeeb4` / `c6fd417` 三个提交压成了一个 `a003f3f`，
+并在 `c6fd417` 的基础上又改了 16 个文件（+203 / −96）。合并后的提交共 20 个文件、+4077 / −351。
+
+| 对比 | 内容 |
+|---|---|
+| `cccd6de → a003f3f` | 本次评审的完整范围 |
+| `c6fd417 → a003f3f` | 新增改动：第四轮第 5、6、7、9 条的修复 |
+
+### 结论
+
+**第四轮的第 5、6、7 条和第 9 条的 6 项清理中的 5 项都修掉了，修法正确**；第 6 条用第四轮附录里的
+脚本实测确认。本轮**没有发现新的功能性 bug**，三条新问题都是低严重度。
+
+本轮的主要意见不是 bug，而是**成本**：这个提交约 65% 的代码（~550 行实现 + ~2000 行测试）
+只服务于"自动校准"，而在真实模型配置下这套校准的输出可以用一个公式直接算出来，见第 10 条。
+
+| # | 严重程度 | 问题 | 位置 | 确认方式 |
+|---|---|---|---|---|
+| 10 | 设计 | 自动校准的成本与收益不成比例：48–104 次全量试跑换来的结果在稠密模型上恒等于它自己的起始候选 | `adamw.py:409-610` 等 | 用仓库的 `_workspace_candidates` 算候选表 + 带宽推算 |
+| 11 | 低 | Muon 预算报错把兜底的 0.8 当成用户的配置打印出来 | `muon.py:1348` | 读代码，新测试固化了这个行为 |
+| 12 | 低 | `empty_host_cache()` 在 `finally` 里裸调用，抛异常会盖掉校准的真实错误 | `adamw.py:577-581` | 读代码；NPU 的 API 版本未验证 |
+
+### 第四轮问题的处置
+
+| 上轮编号 | 状态 | 说明 |
+|---|---|---|
+| 5 LlamaFactory 路径不会自动校准 | **已修** | `enabled=False` 时 `optimizer_memory_fraction` 留 `None`，不再写 `0.8`；Muon 改用新的 `CPUOffloadConfig.muon_workspace_fraction` 属性兜底。`tests/adapters/llamafactory_v0/test_config.py` 新增 4 个参数化用例（omitted / null / 0.8 / 0），通过 |
+| 6 试跑 OOM 后 pinned sink 没被释放 | **已修** | 不再把异常存进 `out_of_memory` 局部变量：最小候选失败时立刻重抛一个剥掉 traceback 的新异常，其余情况只留 `ceiling`。第四轮附录的 `sink_lifetime.py` 在 `c6fd417` 上输出 `sink alive at release=True`，在 `a003f3f` 上是 `False` |
+| 7 NPU 没有实现 `empty_host_cache` | **已实现** | `NpuRuntime.empty_host_cache` 先 `synchronize()` 再调 `torch.npu.memory.host_empty_cache()`。该 API 在 Ascend 的 `torch_npu/npu/memory.py` 中确实存在（转调 `torch_npu._C._npu_hostEmptyCache`），但**仓库钉的 `torch_npu==2.10.0.post7` 里是否已有，没有验证**；新测试用的是 `Mock`，Mock 上任何属性都存在，测不出这一点 |
+| 8 显式 fraction 没有 slot 下限 | **部分** | 报错信息改好了，不再点名无关参数，改为描述预算本身；下限没有加，改为在 README 写明"32 字节也能跑，只是会把参数切成大量 chunk 而显著变慢"。可以接受，但请确认是有意 |
+| 9 代码清理 6 处 | **5 项已修** | 死分支 `target.slot_bytes < minimum`、`_tuned_workspace_bytes`、`_WorkspaceRestoreError` 的 raise 路径（现在由 `_check_benchmark_phase` 直接置位并抛出）、`muon.py` 就地写 `0.8`、`cuda.py` 的双层 `getattr`（改为按 `torch_version()` 显式选接口）。**剩 1 项**：`DeviceWorkspace.is_available` 和构造函数里的 CPU 提前返回，`src/` 中仍无调用方 |
+| 4.2 计时噪声 / 4.3 起始 slot / 4.4 README 粒度 | **未处理** | README 这一轮反而又加了 54 行英文，其中绝大部分在讲校准的内部机制 |
+
+第 6 条的修复也补了测试：`test_trial_oom_after_partial_update_restores_state_for_the_next_step`
+新增 `disable_cyclic_gc` fixture，并在 `empty_host_cache` 被调用的那一刻断言 `sinks[0]() is None`，
+正是第四轮建议的那个用例。
+
+### 10.【设计】自动校准的成本与收益不成比例
+
+#### 这个提交里什么是什么
+
+| 部分 | 行数 | 评价 |
+|---|---|---|
+| 分块 staging 与双槽流水线（`adamw_workspace.py` 的 `DeviceWorkspace`、`iter_chunks`、`PipelineStreams`、`run_workspace`） | ~380 | **必要**。真正的功能：把"每步 0.8×空闲显存的单块 slab"换成按 chunk 搬运 + H2D/D2H overlap |
+| 显式 fraction 路径与跨 rank 分配协调（`_reserve_workspace`、`_fixed_workspace_plan`） | ~100 | **必要** |
+| 自动校准（`_autotune_workspace` 202、`_benchmark_workspace` 101、`_check_benchmark_phase` 31、`_record_trial_time` 28、`_workspace_candidates` 29、`_refit_workspace_plan` 28、`autotune_workspace` 28、`_acquire_workspace` 的重试循环 ~45、stats 埋点 ~20） | **~550** | 见下 |
+| 校准专属设施（锁页 sink、`calibration_sink_bytes`、`_sink_view`、`_stage_views` 的 sink 分支、`reset_workspace_moments`、三个 runtime 的 `empty_host_cache`） | ~80 | 只服务于校准 |
+| `test_adamw_workspace.py` 1410 + `test_adamw_workspace_distributed.py` 640 | **~2050** | 绝大部分是校准的失败路径与跨 rank 协调语义 |
+| `test_adamw_pipeline.py` | 576 | 测底座，应保留 |
+| README 中英文 | 86 | 其中 54 行英文全在讲校准内部机制 |
+
+#### 校准实际算出了什么
+
+用仓库里真实的 `_workspace_candidates` 跑几个典型配置（脚本见
+[附录](#附录第五轮的复现脚本)）：
+
+| 配置 | 候选数 / 试跑数 | 候选 slot 范围 |
+|---|---|---|
+| 7B 全参 8 卡（fp32 master，M=311 MiB，moments 7 GiB，空闲 40 GiB） | 12 / **48** | 311 MiB → 7 GiB |
+| 7B 全参 8 卡（bf16 state，M=156 MiB，moments 3.4 GiB） | 12 / **48** | 156 MiB → 3.4 GiB |
+| LoRA r=16 8 卡（M=16 KiB，moments 64 MiB） | 26 / **104** | **20 KiB** → 64 MiB |
+| MoE 100B 32 卡（M=48 MiB，moments 24 GiB） | 20 / **80** | 48 MiB → 24 GiB |
+
+关键在于：**扫描的起点是 M（全局最大权重分片），而 H2D/D2H 的吞吐在远小于 M 的 chunk 尺寸上
+就已经饱和。**
+
+以 7B（fp32 master）为例，最小候选 slot=311 MiB 时整个 step 被切成约 46 个 chunk，
+每 chunk 的 launch 与事件开销合计约 2 ms；而传输本身是 14 GiB ÷ ~20 GB/s ≈ 700 ms。
+开销占 **0.3%**，远在 `_select_measurement` 的 3% 容差之内。于是 12 个候选全部"并列第一"，
+而该函数的 tie-break 是"跨 rank 总显存最小者胜"，结果必然落在 `1×311 MiB` 或 `2×311 MiB`
+——**也就是候选列表的第一项**。MoE 同理。
+
+代价是：48 次全量试跑（每次 2×7 GiB 的 H2D+D2H，合计约 672 GiB/rank 的传输、数十秒）、
+一份全参 CPU 快照、一块最大等于 moments 的锁页 sink，而且**每次启动和每次 resume 都要重来一遍**
+（调好的方案不进 checkpoint）。
+
+唯一能测出真实差异的是 LoRA 这种 M 极小的场景（20 KiB 的 slot 会把 64 MiB moments 切成约 6400 个
+chunk，确实慢）——但那里的正确答案同样是显然的："不要用 20 KiB，用能饱和带宽的尺寸"。而且 LoRA 的
+optimizer step 只有毫秒级，3 个采样 + 3% 容差下噪声大概率超过信号（第四轮 4.2 已提，未改），
+所以在它唯一有用的场景里，测量结果反而最不可信。
+
+还要说清楚一点：**这个提交真正的收益来自分块本身，而不是来自校准。** 旧默认 `0.8` 是每步分配
+0.8×空闲显存的单块 slab，新设计换成了按需的小 slot——这个收益用公式同样拿得到。
+
+#### 建议：用尺寸公式替代时间扫描
+
+```python
+_SATURATION_BYTES = 32 << 20          # 传输饱和点，远小于任何大模型的 M
+
+slot = min(single_chunk_global, max(max_shard_global, _SATURATION_BYTES))
+slot = min(slot, budget // 2 if overlap else budget) // 32 * 32
+num_slots = 2 if overlap and slot < single_chunk_global else 1
+```
+
+- **保留**：`DeviceWorkspace`、`WorkspacePlan`、`BoundParameter`、`bind_parameters`、`iter_chunks`、
+  `PipelineStreams`、`run_workspace`、`_reserve_workspace` 的跨 rank 协调，以及分配 OOM 时缩小重试
+  （不再需要 measurement 列表，减半重试即可）。
+- **可删**：`_autotune_workspace`、`_benchmark_workspace`、`_record_trial_time`、
+  `_check_benchmark_phase`、`_workspace_candidates`、`_select_measurement`、`_refit_workspace_plan`、
+  `autotune_workspace()` 公开 API、`_workspace_calibration_stats`、锁页 sink 全套、
+  `reset_workspace_moments`、参数快照、`_workspace_restore_failed` 粘性标志、
+  三个 runtime 的 `empty_host_cache`、README 那 54 行，以及约 2000 行测试。
+
+顺带消失的还有一整类风险：首步与 resume 时额外几 GB 的锁页内存、"校准失败导致作业在第一步挂掉"、
+以及"试跑改写参数后恢复失败→必须重载 checkpoint"这条不可恢复路径。前四轮 9 条问题里的大部分
+都来自校准，而不是来自分块。
+
+#### 如果决定保留校准
+
+按性价比排序的最小改动：
+
+1. **起点抬到 `max(M, 8–32 MiB)`**：直接消掉 LoRA 场景里一半以上的垃圾候选。
+2. **早停**：候选按 slot 递增、耗时曲线单调，一旦某个候选没有比上一个快出 3% 就停止扫描。
+   7B 场景下 48 次试跑降到约 8 次。
+3. **`single_chunk` 在预算内且只有 1 个 chunk 时跳过校准**：此时无可调之处。
+4. 试跑从 1 预热 + 3 采样降到 1 + 2；`_workspace_calibration_stats` 二十多个键只有 8 个进日志，
+   其余删掉。
+5. README 只保留默认行为、显式 fraction 的含义、失败后怎么处理、额外的 host 内存；
+   机制细节移进 docstring。
+
+### 11.【低】Muon 预算报错把兜底值当成用户配置
+
+`muon.py:1337` 现在取 `fraction = self._offload.muon_workspace_fraction`，用户没设时这是兜底的
+`0.8`；而 `muon.py:1348` 的报错原样打印 `optimizer_memory_fraction={fraction}`。用户按这个提示去
+配置文件里找 `0.8` 会找不到。新用例
+`test_muon_offloaded_workspace_budget_counts_allocator_cache[None-0.8]` 正好断言了这个字符串。
+
+建议报错区分"默认 0.8"与"显式 0.8"，例如未设置时写 `optimizer_memory_fraction=<未设置，默认 0.8>`。
+
+### 12.【低】`empty_host_cache()` 在 `finally` 里没有保护
+
+`adamw.py:577-581`：
+
+```python
+if cpu_sink is not None:
+    # The caching host allocator would otherwise keep the pinned
+    # sink until exit. Every trial has synchronized its copies.
+    cpu_sink = None
+    runtime.empty_host_cache()
+```
+
+这在 `_autotune_workspace` 的 `finally` 里。如果它抛异常，会替换掉正在传播的真实错误
+（例如"校准 execute 在某个 rank 失败"），排查时看到的会是一个无关的 `AttributeError`。
+两个可能的来源：
+
+- **NPU**：`torch.npu.memory.host_empty_cache` 依赖 torch_npu 版本，仓库钉的 `2.10.0.post7`
+  是否已有没有验证。
+- **CUDA 的 2.12 分支**：`torch_version() >= (2, 12, 0)` 时调 `torch.accelerator.empty_host_cache()`。
+  方向是对的（这确实是上游的统一接口），但 2.12 尚未发布，本地测试是用 `monkeypatch` 打的 Mock，
+  等于只验证了"分支选对了"。
+
+建议用 `try/except Exception` 包住并降级为 warning：清缓存失败不值得改变作业的失败原因，
+也不值得让某个 rank 在 `finally` 里单独抛错。
+
+### 已核实没有问题的部分
+
+记在这里，避免下一轮重复推。
+
+- **`status` 张量复用**（`adamw.py:250`、`312-318`）：同一个 int64 标量先后承担状态码和字节预算。
+  各 rank 调用 collective 的次数仍然一致；`_refit_workspace_plan` 里空 rank 填
+  `iinfo.max` 不会约束 MIN 归约。
+- **重试循环的终止性**（`adamw.py:285-308`）：每次 OOM 把 `maximum` 压到
+  `shared.capacity_bytes - 1`，`_tuned_workspace_plan` 的容量严格递减，measurement 列表有限，
+  耗尽时抛错而不是空转。
+- **sink 的 offset 边界**（`adamw_workspace.py:275-285`）：按 1 槽 / 2 槽、chunk 数 ≥3、
+  以及异构 rank（全局 M 大于本 rank 的 `single_chunk`）分别推过，**不会越界**。
+  最紧的情况是两槽最大候选 `S = single_chunk − 32 > sink/2`，此时靠"分块只会增加对齐浪费、
+  不会减少真实数据量"且 `tail_waste == 0`（元素宽度 1/2/4/8 都整除 16）刚好压在边界上。
+  源码注释里那句"slot k starts at k × half_slot of the unchunked packing"比真实的不变量宽松
+  （chunk 数 ≥3 时各 slot 的 sink 区域会互相覆盖，只是覆盖无害），建议补一句为什么安全。
+- **零态判定是 rank 本地的**：rank A 可能走真实地址 + 回零，rank B 走 sink。不影响 collective
+  对齐，也不影响正确性，只是让各 rank 的测量口径略有差异（耗时取 MAX 归约）。
+
+### 测试情况
+
+本机评审 venv（CPU 版 torch 2.10.0、transformers 5.9），`a003f3f`：
+
+| 文件 | 通过 | 失败 | 跳过 |
+|---|---|---|---|
+| `tests/adapters/llamafactory_v0/test_config.py` | 36 | 0 | 0 |
+| `tests/engine/backends/fsdp2/test_adamw_pipeline.py` | 17 | 0 | 0 |
+| `tests/engine/backends/fsdp2/test_adamw_swap_checkpoint.py` | 10 | 3 | 0 |
+| `tests/engine/backends/fsdp2/test_adamw_workspace.py` | 73 | 0 | 0 |
+| `tests/engine/backends/fsdp2/test_adamw_workspace_distributed.py` | 13 | 0 | 0 |
+| `tests/engine/backends/fsdp2/test_cpu_offload_grad_scaling.py` | 0 | 0 | 5 |
+| `tests/engine/backends/fsdp2/test_cpu_offload_optimizer.py` | 10 | 5 | 0 |
+| `tests/engine/backends/fsdp2/test_optimizer_memory.py` | 11 | 0 | 7 |
+| `tests/engine/test_config.py` | 74 | 0 | 0 |
+| `tests/engine/test_engine_config_loading.py` | 111 | 0 | 0 |
+| `tests/engine/test_muon_optimizer.py` | 166 | 0 | 0 |
+| `tests/runtime/test_runtime.py` | 14 | 0 | 0 |
+| 合计 | 535 | 8 | 12 |
+
+- 8 个失败报的都是 `pin_memory=True requires a CUDA or other accelerator backend`，与第四轮在
+  同样两个文件上的失败完全一致（`test_cpu_offload_optimizer.py` 5 个、
+  `test_adamw_swap_checkpoint.py` 3 个），属于环境问题，**不是回归**。
+- 与第四轮相比，`tests/runtime` 从 10 增至 14（本轮新增的 CUDA/NPU host cache 用例），
+  `test_adamw_workspace.py` 仍是 73（本轮是改写而非新增）。`llamafactory_v0/test_config.py`
+  和 `test_optimizer_memory.py`、`test_engine_config_loading.py` 是本轮新纳入范围的。
+
+**GPU/NPU 上的真实路径仍然没有验证**：异步流、真实计时、真实锁页分配器的行为，
+以及第 12 条里 NPU 的 `host_empty_cache` 是否存在。第 10 条中关于传输饱和与校准耗时的数字
+是按带宽推算的，没有实测。
+
+### 附录：第五轮的复现脚本
+
+第 10 条的候选表：
+
+```python
+# PYTHONPATH=<repo>/src python candidates.py
+from torchturbo.engine.backends.fsdp2.optimizers.adamw import AdamWSwapMixin
+
+MiB = 1024 ** 2
+GiB = 1024 ** 3
+
+
+def show(name, max_shard, moments_total, free):
+    budget = int(free * 0.9) // 32 * 32
+    full_slot = moments_total
+    plans = AdamWSwapMixin._workspace_candidates(max_shard, budget, True, full_slot)
+    print(
+        f"\n{name}: M={max_shard / MiB:.1f} MiB, single_chunk={full_slot / MiB:.0f} MiB, "
+        f"budget={budget / GiB:.1f} GiB -> {len(plans)} candidates, {4 * len(plans)} trials"
+    )
+    print(
+        "  slots/slot(MiB)/capacity(MiB):",
+        ", ".join(
+            f"{p.num_slots}x{p.slot_bytes / MiB:.2f}={p.capacity_bytes / MiB:.1f}"
+            for p in plans
+        ),
+    )
+
+
+show("7B full-param, 8 ranks (fp32 master)", 311 * MiB, 7 * GiB, 40 * GiB)
+show("7B full-param, 8 ranks (bf16 state)", 156 * MiB, 3500 * MiB, 40 * GiB)
+show("LoRA r=16, 8 ranks", 16 * 1024, 64 * MiB, 60 * GiB)
+show("MoE 100B, 32 ranks", 48 * MiB, 24 * GiB, 50 * GiB)
+```
+
+第 6 条的处置用的是第四轮附录里的 `sink_lifetime.py`，未作修改。在 `a003f3f` 上的输出：
+
+```
+trial_oom=False: plan=WorkspacePlan(num_slots=1, slot_bytes=448), sink alive at release=False, after return=False, after gc.collect()=False
+trial_oom=True: plan=WorkspacePlan(num_slots=1, slot_bytes=160), sink alive at release=False, after return=False, after gc.collect()=False
 ```

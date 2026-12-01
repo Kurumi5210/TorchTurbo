@@ -145,6 +145,16 @@ step 失败；如果权重必须离开设备，请使用 `full` CPU offload。
 Muon 支持 `full` 和 `optimizer` 两种 CPU offload，`optimizer_memory_fraction=0`
 选择 CPU Newton-Schulz 和 CPU 交换。这些路径在充分验证前属于实验性功能。
 
+开启优化器状态 offload 时，AdamWSwap 将两份 moment 常驻 CPU，每步根据活跃分片直接确定工作区。
+总预算取各活跃 rank 中最小的可用显存（驱动空闲显存加分配器可复用缓存）的 90%。
+每槽的目标大小取 64 MiB 和最大活跃权重分片字节数中的较大值，上限为对齐后的活跃 moment 总量和显存预算。
+所有活跃设备均支持异步传输、单槽装不下全部 moment、且预算能容纳两个目标槽时使用双槽。
+首次训练和从 checkpoint 续训使用相同的规则。
+
+显式设置正的 `optimizer_memory_fraction` 时，每步使用一个槽，容量取各活跃 rank 中最小的驱动空闲显存乘以该系数，
+向下对齐到 32 字节。设置为零时在 CPU 上更新。设备路径要求本地权重、梯度和两份 moment 连续。
+自动模式申请工作区时遇到 OOM，各 rank 会在更新前共同缩容重试。如果真实更新开始后失败，需重载 checkpoint 并重建优化器。
+
 模型如需注册 LlamaFactory template，可在模型目录提供 `lf_template.py`。  
 Adapter 激活时会扫描已注册模型并自动调用对应 `register()`。
 

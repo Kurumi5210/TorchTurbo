@@ -182,6 +182,28 @@ Muon supports `full` and `optimizer` CPU offload, and
 `optimizer_memory_fraction=0` selects CPU Newton-Schulz and CPU exchange. These
 paths are experimental until they are fully validated.
 
+With optimizer-state offload, AdamWSwap keeps its two moments on the host.
+By default it sizes device slots from the active local shards at each step.
+The budget is 90% of driver-free plus reusable allocator memory on the
+tightest active rank. If the largest rank's aligned moments total at most
+64 MiB, it uses a single slot of up to 8 MiB. Otherwise it targets the
+larger of 32 MiB and the largest weight shard, capped by the moment size and
+budget. Multiple chunks can use two slots to overlap transfers and computation
+when all active devices support it and both target slots fit. Startup and
+checkpoint resume use the same rule.
+
+An explicit positive `optimizer_memory_fraction` selects one slot sized to that
+fraction of the least free device memory across active ranks, rounded down to
+32 bytes. Zero selects CPU updates. On the device path, local weights,
+gradients and both moments must be contiguous. If automatic workspace allocation
+runs out of memory, all ranks retry a smaller plan before updating. If an
+update fails after it starts, reload the checkpoint and rebuild the optimizer.
+
+To measure different slot sizes independently of training, run
+`PYTHONPATH=src python scripts/benchmarks/adamw_workspace.py --shard-numels 1048576 262144`
+on a CUDA or NPU device. Supply the element counts of your local parameter
+shards to benchmark the corresponding transfer and update pattern.
+
 To register a LlamaFactory template for a model, add an `lf_template.py` file to the model directory. When an adapter is activated, it scans registered models and automatically calls the corresponding `register()` function.
 
 ## Quick Start

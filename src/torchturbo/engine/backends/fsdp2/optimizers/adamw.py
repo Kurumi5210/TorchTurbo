@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from itertools import chain, groupby
-from typing import Any, Union
+from typing import Any
 
 import torch
 import torch.distributed as dist
@@ -17,6 +17,16 @@ from .....logging import get_logger
 from .....runtime import DeviceRuntime, TurboDevice
 from ....optimizers.plan import ParamGroup
 from ..config import CPUOffloadConfig, CPUOffloadMode
+from .adamw_workspace import (
+    BoundParameter,
+    DeviceWorkspace,
+    PipelineStreams,
+    WorkspacePlan,
+    bind_parameters,
+    choose_workspace_plan,
+    run_workspace,
+    single_chunk_slot_bytes,
+)
 from .state import wrap_cpu_state
 
 __all__ = [
@@ -25,6 +35,10 @@ __all__ = [
 ]
 
 logger = get_logger(__name__)
+
+
+class _CoordinatedWorkspaceOOM(torch.OutOfMemoryError):
+    """Every rank agreed that a local workspace operation ran out of memory."""
 
 
 def prepare_fsdp_adamw_optimizer(
@@ -64,128 +78,200 @@ def prepare_fsdp_adamw_optimizer(
     return torch.optim.AdamW(param_groups, **options)
 
 
-class DeviceWorkspace:
-    """Byte-backed temporary device storage that yields typed tensor views."""
-
-    _ALIGNMENT_BYTES = 16
-
-    def __init__(
-        self,
-        device_runtime: DeviceRuntime,
-        memory_fraction: float,
-    ) -> None:
-        """Reserve temporary device storage from currently free memory."""
-        self._storage: torch.Tensor | None = None
-        if device_runtime.turbo_device is TurboDevice.CPU:
-            return
-
-        device = device_runtime.device
-        free_memory, _ = device_runtime.memory_info()
-        capacity = int(free_memory * memory_fraction)
-        capacity = self._reduce_capacity_to_minimum(capacity, device)
-        if capacity < self._ALIGNMENT_BYTES:
-            raise RuntimeError(
-                f"workspace capacity {capacity} bytes is too small "
-                f"(memory_fraction={memory_fraction}); increase "
-                "optimizer_memory_fraction or reduce device memory usage"
-            )
-        self._storage = torch.empty(capacity, dtype=torch.uint8, device=device)
-        logger.info_rank0(
-            "FSDP2 workspace reserved: device=%s, capacity=%d MiB, "
-            "memory_fraction=%.3f",
-            device.type,
-            capacity // (1024 * 1024),
-            memory_fraction,
-        )
-
-    @staticmethod
-    def _reduce_capacity_to_minimum(capacity: int, device: torch.device) -> int:
-        if not (dist.is_available() and dist.is_initialized()):
-            return capacity
-
-        capacity_tensor = torch.tensor([capacity], dtype=torch.int64, device=device)
-        dist.all_reduce(
-            capacity_tensor,
-            op=dist.ReduceOp.MIN,
-            group=dist.group.WORLD,
-        )
-        return int(capacity_tensor.item())
-
-    @property
-    def is_available(self) -> bool:
-        return self._storage is not None
-
-    def _require_storage(self) -> torch.Tensor:
-        if self._storage is None:
-            raise RuntimeError("workspace is unavailable")
-        return self._storage
-
-    @property
-    def device(self) -> torch.device:
-        return self._require_storage().device
-
-    @property
-    def capacity_bytes(self) -> int:
-        return self._require_storage().numel()
-
-    @classmethod
-    def align(cls, offset: int) -> int:
-        alignment = cls._ALIGNMENT_BYTES
-        return (offset + alignment - 1) // alignment * alignment
-
-    def view_like(self, offset: int, tensor: torch.Tensor) -> torch.Tensor:
-        nbytes = tensor.numel() * tensor.element_size()
-        if offset % tensor.element_size() != 0:
-            raise ValueError("workspace offset is not aligned for tensor dtype")
-        if offset + nbytes > self.capacity_bytes:
-            raise RuntimeError("workspace capacity exceeded")
-        raw = self._require_storage().narrow(0, offset, nbytes)
-        return raw.view(tensor.dtype).view(tensor.shape)
-
-
 class AdamWSwapMixin:
     """Run AdamW with CPU-resident optimizer state."""
 
     state_keys = ("exp_avg", "exp_avg_sq")
+    _AUTO_WORKSPACE_FRACTION = 0.9
 
     def __init__(
         self,
         device_runtime: DeviceRuntime,
-        optimizer_memory_fraction: float,
+        optimizer_memory_fraction: float | None,
         param_names: Mapping[torch.Tensor, str] | None = None,
     ) -> None:
         self.device_runtime = device_runtime
         self.optimizer_memory_fraction = optimizer_memory_fraction
-        self.param_to_name_map = (
-            dict(param_names) if param_names is not None else {}
-        )
+        self.param_to_name_map = dict(param_names) if param_names is not None else {}
         self.param_to_cpu_states_map = {}
         self.param_to_step_map = {}
-        self.param_to_state_bytes_map = {}
         self.workspace: DeviceWorkspace | None = None
+        self._workspace_oom_limit: int | None = None
+        self._workspace_plan = WorkspacePlan(1, 0)
+        self._pipeline: PipelineStreams | None = None
+        self._workspace_update_failed = False
         self._workspace_adamw_logged = False
         self._checkpoint_meshes: dict[DeviceMesh, DeviceMesh] = {}
         self._opt_states_initialization()
 
-    def _acquire_workspace(self) -> DeviceWorkspace | None:
-        """Allocate the per-step workspace for AdamW state staging."""
-        self.release_workspace()
-        self.device_runtime.synchronize()
-        workspace = DeviceWorkspace(
-            self.device_runtime,
-            self.optimizer_memory_fraction,
+    @staticmethod
+    def _reduce_workspace_value(tensor: torch.Tensor, op) -> None:
+        if dist.is_available() and dist.is_initialized():
+            dist.all_reduce(tensor, op=op, group=dist.group.WORLD)
+
+    def _active_parameters(self):
+        return [
+            (param, group)
+            for group in self.param_groups
+            for param in group["params"]
+            if param.grad is not None
+        ]
+
+    def _workspace_budget(self) -> int:
+        runtime = self.device_runtime
+        free, _ = runtime.memory_info()
+        fraction = self.optimizer_memory_fraction
+        if fraction is None:
+            free += runtime.memory_reserved() - runtime.memory_allocated()
+            fraction = self._AUTO_WORKSPACE_FRACTION
+        budget = int(free * fraction) // 32 * 32
+        if budget < 32:
+            raise RuntimeError(
+                f"AdamW workspace budget is {budget} bytes after 32-byte alignment, "
+                f"but at least 32 bytes are required for one aligned pair of moments "
+                f"(available={free} bytes, fraction={fraction})"
+            )
+        return budget
+
+    def _shared_workspace_plan(self, bound, error) -> tuple[WorkspacePlan, bool]:
+        shard = full_slot = 0
+        budget = torch.iinfo(torch.int64).max
+        overlap = True
+        if error is None:
+            try:
+                shard = max((item.local_param.nbytes for item in bound), default=0)
+                if shard:
+                    budget = self._workspace_budget()
+                    if self.optimizer_memory_fraction is None:
+                        full_slot = single_chunk_slot_bytes(bound)
+                        overlap = self.device_runtime.supports_async_streams
+            except Exception as exc:  # noqa: BLE001 - Report sizing errors to every rank.
+                error = exc.with_traceback(None)
+        # Negative sizes give the largest active shard and moment footprint
+        # in the same MIN reduction as the smallest usable budget.
+        limits = torch.tensor(
+            [-shard, -full_slot, -1 if error is not None else budget, int(overlap)],
+            device=self.device_runtime.device, dtype=torch.int64,
         )
-        self.workspace = workspace if workspace.is_available else None
-        return self.workspace
+        self._reduce_workspace_value(limits, dist.ReduceOp.MIN)
+        negative_shard, negative_full, shared_budget, can_overlap = limits.tolist()
+        if shared_budget < 0:
+            detail = f": {error}" if error is not None else ""
+            raise RuntimeError(f"AdamW workspace validation failed before any update{detail}") from error
+        if negative_shard == 0:
+            return WorkspacePlan(1, 0), False
+        if self.optimizer_memory_fraction is not None:
+            return WorkspacePlan(1, shared_budget), bool(shard)
+        plan = choose_workspace_plan(-negative_shard, -negative_full, shared_budget, bool(can_overlap))
+        if self._workspace_oom_limit is not None and plan.capacity_bytes > self._workspace_oom_limit:
+            plan = WorkspacePlan(1, self._workspace_oom_limit)
+        return plan, bool(shard)
+
+    def _get_pipeline(self, plan: WorkspacePlan) -> PipelineStreams | None:
+        if plan.num_slots == 1 or not plan.capacity_bytes:
+            return None
+        if self._pipeline is None:
+            self._pipeline = PipelineStreams(self.device_runtime, num_slots=2)
+        return self._pipeline
+
+    def _reserve_workspace(
+        self, capacity: int, *, status: torch.Tensor, error: Exception | None = None
+    ) -> DeviceWorkspace | None:
+        """Agree on allocation success before any rank starts its update."""
+        workspace = None
+        code = 2 if error is None else 0
+        if capacity and error is None:
+            try:
+                workspace = DeviceWorkspace(self.device_runtime, capacity)
+            except Exception as exc:  # noqa: BLE001 - All ranks must agree before updating.
+                error = exc.with_traceback(None)
+                is_oom = isinstance(error, torch.OutOfMemoryError) or "out of memory" in str(error).lower()
+                code = 1 if is_oom else 0
+        status.fill_(code)
+        self._reduce_workspace_value(status, dist.ReduceOp.MIN)
+        code = status.item()
+        if code < 2:
+            workspace = None
+            detail = f": {error}" if error is not None else ""
+            message = (
+                "AdamW workspace allocation failed on a training rank "
+                f"before any update (local capacity={capacity} bytes){detail}"
+            )
+            if code == 1:
+                raise _CoordinatedWorkspaceOOM(message) from error
+            raise RuntimeError(message) from error
+        self.workspace = workspace
+        return workspace
+
+    def _check_update_state(self) -> None:
+        if self._workspace_update_failed:
+            raise RuntimeError(
+                "AdamW update failed after it started on a training rank; "
+                "reload the model checkpoint and recreate the optimizer before continuing"
+            )
+
+    def _bind_workspace_parameters(self, params_with_groups):
+        try:
+            return bind_parameters(params_with_groups, self.param_to_cpu_states_map), None
+        except Exception as error:  # noqa: BLE001 - Report binding errors in the plan reduction.
+            # The plan reduction communicates local binding errors to all ranks.
+            return [], error.with_traceback(None)
+
+    def _acquire_workspace(self, bound=None, *, error: Exception | None = None) -> DeviceWorkspace | None:
+        """Allocate the per-step workspace; retry coordinated automatic allocation OOMs."""
+        self.release_workspace()
+        if bound is None and error is None:
+            bound, error = self._bind_workspace_parameters(self._active_parameters())
+        plan, active = self._shared_workspace_plan(bound, error)
+        status = torch.empty(1, dtype=torch.int32, device=self.device_runtime.device)
+        while True:
+            local = plan if active else WorkspacePlan(1, 0)
+            try:
+                self._get_pipeline(local)
+            except Exception as exc:  # noqa: BLE001 - Other ranks must skip the update too.
+                error = exc.with_traceback(None)
+            try:
+                workspace = self._reserve_workspace(local.capacity_bytes, status=status, error=error)
+            except _CoordinatedWorkspaceOOM:
+                if self.optimizer_memory_fraction is not None or plan.capacity_bytes <= 32:
+                    raise
+                # Halve the total allocation and reuse a single slot. All ranks
+                # know the global plan, including ones with an empty shard.
+                limit = plan.capacity_bytes // 2 // 32 * 32
+                self._workspace_oom_limit = limit
+                plan = WorkspacePlan(1, limit)
+                logger.warning_rank0("AdamW workspace allocation OOM; retrying with %d bytes", limit)
+                continue
+            self._workspace_plan = local
+            return workspace
+
+    @torch.no_grad()
+    def autotune_workspace(self) -> int:
+        """Return this rank's planned bytes for its active gradients.
+
+        Call on every training rank. Planning does not allocate workspace or
+        modify weights, gradients, moments, or step counters.
+        """
+        self._check_update_state()
+        if self.optimizer_memory_fraction == 0:
+            return 0
+        bound, error = self._bind_workspace_parameters(self._active_parameters())
+        plan, active = self._shared_workspace_plan(bound, error)
+        return plan.capacity_bytes if active else 0
 
     def release_workspace(self) -> None:
         """Synchronize and release the workspace."""
         if self.workspace is None:
             return
         self.device_runtime.synchronize()
+        self._drop_workspace()
+
+    def _drop_workspace(self) -> None:
+        """Release storage after the caller has finished all workspace operations."""
+        assert self.workspace is not None
         capacity_mib = self.workspace.capacity_bytes // (1024 * 1024)
         self.workspace = None
-        logger.info_rank0(
+        logger.debug(
             "FSDP2 workspace released: capacity=%d MiB",
             capacity_mib,
         )
@@ -202,7 +288,7 @@ class AdamWSwapMixin:
                     key: torch.empty_like(
                         local_param,
                         device="cpu",
-                        pin_memory=self.optimizer_memory_fraction > 0,
+                        pin_memory=self.optimizer_memory_fraction != 0,
                     ).zero_()
                     for key in self.state_keys
                 }
@@ -219,9 +305,6 @@ class AdamWSwapMixin:
                 self.state[param] = state
                 self.param_to_cpu_states_map[param] = state
                 self.param_to_step_map[param] = step
-                self.param_to_state_bytes_map[param] = sum(
-                    tensor.untyped_storage().nbytes() for tensor in cpu_state.values()
-                )
 
     def _run_adamw(
         self,
@@ -231,8 +314,6 @@ class AdamWSwapMixin:
         steps: list[torch.Tensor],
         group: dict,
     ) -> None:
-        for step in steps:
-            step.add_(1)
         beta1, beta2 = group["betas"]
         torch._fused_adamw_(
             params,
@@ -250,58 +331,36 @@ class AdamWSwapMixin:
             maximize=group["maximize"],
         )
 
+    def _advance_steps(self, params_with_groups) -> None:
+        steps = [self.param_to_step_map[param] for param, _ in params_with_groups]
+        if steps:
+            torch._foreach_add_(steps, 1)
+
     def _step_on_device(self, params_with_groups) -> None:
-        if self._acquire_workspace() is None:
+        if self.device_runtime.turbo_device is TurboDevice.CPU:
             raise RuntimeError(
-                "workspace is unavailable; AdamW device update requires a "
-                "CUDA/NPU runtime"
+                "workspace is unavailable; AdamW device update requires a CUDA/NPU runtime"
             )
-        self._ensure_workspace_capacity(params_with_groups)
-        self._step_on_device_workspace(params_with_groups)
-
-    def _ensure_workspace_capacity(self, params_with_groups) -> None:
-        assert self.workspace is not None
-        error = self._workspace_capacity_error(params_with_groups)
-        if not (dist.is_available() and dist.is_initialized()):
-            if error is not None:
-                raise RuntimeError(error)
-            return
-
-        status = torch.tensor(
-            [error is None], dtype=torch.int64, device=self.workspace.device
-        )
-        dist.all_reduce(
-            status,
-            op=dist.ReduceOp.MIN,
-            group=dist.group.WORLD,
-        )
-        if int(status.item()) == 1:
-            return
-
-        if error is not None:
-            raise RuntimeError(error)
-        raise RuntimeError(
-            "Per-step workspace capacity validation failed on another rank"
-        )
-
-    def _workspace_capacity_error(self, params_with_groups) -> str | None:
-        if not params_with_groups:
-            return None
-
-        param, _ = max(
-            params_with_groups,
-            key=lambda item: self.param_to_state_bytes_map[item[0]],
-        )
-        if self._workspace_state_fits(self.param_to_cpu_states_map[param]):
-            return None
-
-        state_bytes = self.param_to_state_bytes_map[param]
-        return (
-            f"optimizer state for parameter '{self._parameter_name(param)}' "
-            "does not fit in the per-step workspace "
-            f"({state_bytes} bytes required per state pair, "
-            f"workspace={self.workspace.capacity_bytes} bytes)"
-        )
+        bound, error = self._bind_workspace_parameters(params_with_groups)
+        status = torch.ones(1, dtype=torch.int32, device=self.device_runtime.device)
+        self._acquire_workspace(bound, error=error)
+        # Allocation and stream creation must finish before counters or values change.
+        error = None
+        try:
+            self._advance_steps(params_with_groups)
+            if self.workspace is not None:
+                self._step_on_device_workspace(bound)
+                self._drop_workspace()
+        except Exception as update_error:  # noqa: BLE001 - Propagate errors to every rank.
+            error = update_error.with_traceback(None)
+            status.zero_()
+        self._reduce_workspace_value(status, dist.ReduceOp.MIN)
+        if not status.item():
+            self._workspace_update_failed = True
+            raise RuntimeError(
+                "AdamW update failed after it started on a training rank; "
+                "reload the model checkpoint and recreate the optimizer before continuing"
+            ) from error
 
     def _parameter_name(self, param: torch.Tensor) -> str:
         return self.param_to_name_map.get(param, "<unnamed parameter>")
@@ -311,119 +370,27 @@ class AdamWSwapMixin:
     ) -> torch.Tensor:
         return wrap_cpu_state(tensor, param, self._checkpoint_meshes)
 
-    def _workspace_state_fits(self, state: dict[str, torch.Tensor]) -> bool:
+    def _step_on_device_workspace(self, bound: list[BoundParameter]) -> None:
+        """Update fresh parameter views with the selected chunk and stream plan."""
         assert self.workspace is not None
-        second_base = self.workspace.align(self.workspace.capacity_bytes // 2)
-        capacities = (second_base, self.workspace.capacity_bytes - second_base)
-        return all(
-            state[key].numel() * state[key].element_size() <= capacity
-            for key, capacity in zip(self.state_keys, capacities)
-        )
-
-    def _stage_workspace_batch(self, params_with_groups, index: int):
-        assert self.workspace is not None
-        first_key, second_key = self.state_keys
-        second_base = self.workspace.align(self.workspace.capacity_bytes // 2)
-        first_capacity = second_base
-        second_capacity = self.workspace.capacity_bytes - second_base
-        if first_capacity <= 0 or second_capacity <= 0:
-            return [], index
-
-        first_offset = 0
-        second_offset = 0
-        entries = []
-        while index < len(params_with_groups):
-            param, group = params_with_groups[index]
-            cpu_state = self.param_to_cpu_states_map[param]
-            first_offset = self.workspace.align(first_offset)
-            second_offset = self.workspace.align(second_offset)
-            first_size = (
-                cpu_state[first_key].numel() * cpu_state[first_key].element_size()
-            )
-            second_size = (
-                cpu_state[second_key].numel() * cpu_state[second_key].element_size()
-            )
-            if (
-                first_offset + first_size > first_capacity
-                or second_offset + second_size > second_capacity
-            ):
-                break
-
-            state = {
-                first_key: self.workspace.view_like(first_offset, cpu_state[first_key]),
-                second_key: self.workspace.view_like(
-                    second_base + second_offset, cpu_state[second_key]
-                ),
-            }
-            entries.append((param, group, state))
-            first_offset += first_size
-            second_offset += second_size
-            index += 1
-        return entries, index
-
-    def _step_device_entries(self, entries) -> None:
-        for _, group_entries in groupby(entries, key=lambda entry: id(entry[1])):
-            batch = list(group_entries)
-            group = batch[0][1]
-            params = [
-                param.to_local() if isinstance(param, DTensor) else param
-                for param, _, _ in batch
-            ]
-            grads = [
-                param.grad.to_local() if isinstance(param.grad, DTensor) else param.grad
-                for param, _, _ in batch
-            ]
-            self._run_adamw(
-                params,
-                grads,
-                [state for _, _, state in batch],
-                [self.param_to_step_map[param] for param, _, _ in batch],
-                group,
-            )
-
-    def _step_on_device_workspace(self, params_with_groups) -> None:
-        """Run AdamW with reusable state views from the fixed workspace slab."""
-        assert self.workspace is not None
-
-        index = 0
         if not self._workspace_adamw_logged:
             logger.info_rank0(
-                "FSDP2 workspace: AdamW is using a %d MiB slab for %d parameters",
-                self.workspace.capacity_bytes // (1024 * 1024),
-                len(params_with_groups),
+                "FSDP2 workspace: AdamW slots=%d, slot=%d MiB, capacity=%d MiB, "
+                "parameters=%d",
+                self._workspace_plan.num_slots,
+                self._workspace_plan.slot_bytes // (1024 * 1024),
+                self._workspace_plan.capacity_bytes // (1024 * 1024),
+                len(bound),
             )
             self._workspace_adamw_logged = True
-        while index < len(params_with_groups):
-            entries, next_index = self._stage_workspace_batch(
-                params_with_groups, index
-            )
-            if not entries:
-                param = params_with_groups[index][0]
-                state_bytes = self.param_to_state_bytes_map[param]
-                raise RuntimeError(
-                    "optimizer state for parameter "
-                    f"'{self._parameter_name(param)}' does not fit in the "
-                    "per-step workspace "
-                    f"({state_bytes} bytes required per state pair, "
-                    f"workspace={self.workspace.capacity_bytes} bytes)"
-                )
-
-            for param, _, state in entries:
-                for key in self.state_keys:
-                    state[key].copy_(
-                        self.param_to_cpu_states_map[param][key], non_blocking=True
-                    )
-            self.device_runtime.synchronize()
-
-            self._step_device_entries(entries)
-
-            for param, _, state in entries:
-                for key in self.state_keys:
-                    self.param_to_cpu_states_map[param][key].copy_(
-                        state[key], non_blocking=True
-                    )
-            self.device_runtime.synchronize()
-            index = next_index
+        run_workspace(
+            bound,
+            self._workspace_plan,
+            self.workspace,
+            self.param_to_step_map,
+            self._run_adamw,
+            pipeline=self._get_pipeline(self._workspace_plan),
+        )
 
     def _step_on_host(self, params_with_groups) -> None:
         for _, group_entries in groupby(
@@ -451,6 +418,7 @@ class AdamWSwapMixin:
                 cpu_param.copy_(local_param.detach())
             for cpu_grad, local_grad in zip(cpu_grads, local_grads):
                 cpu_grad.copy_(local_grad)
+            self._advance_steps(batch)
             self._run_adamw(
                 cpu_params,
                 cpu_grads,
@@ -468,14 +436,14 @@ class AdamWSwap(torch.optim.AdamW, AdamWSwapMixin):
     def __init__(
         self,
         params,
-        lr: Union[float, Tensor] = 1e-3,
+        lr: float | Tensor = 1e-3,
         betas: tuple[float, float] = (0.9, 0.999),
         eps: float = 1e-8,
         weight_decay: float = 1e-2,
         *,
         maximize: bool = False,
         device_runtime: DeviceRuntime,
-        optimizer_memory_fraction: float,
+        optimizer_memory_fraction: float | None = None,
         param_names: Mapping[torch.Tensor, str] | None = None,
     ) -> None:
         super().__init__(
@@ -508,9 +476,7 @@ class AdamWSwap(torch.optim.AdamW, AdamWSwapMixin):
         for (param_id, entry), param in zip(state_dict["state"].items(), params):
             checkpoint_entry = dict(entry)
             for key in self.state_keys:
-                checkpoint_entry[key] = self._wrap_checkpoint_tensor(
-                    entry[key], param
-                )
+                checkpoint_entry[key] = self._wrap_checkpoint_tensor(entry[key], param)
             state_dict["state"][param_id] = checkpoint_entry
         return state_dict
 
@@ -597,15 +563,11 @@ class AdamWSwap(torch.optim.AdamW, AdamWSwapMixin):
     def step(self, closure=None):
         loss = None
         try:
+            self._check_update_state()
             if closure is not None:
                 with torch.enable_grad():
                     loss = closure()
-            params_with_groups = [
-                (param, group)
-                for group in self.param_groups
-                for param in group["params"]
-                if param.grad is not None
-            ]
+            params_with_groups = self._active_parameters()
             if self.optimizer_memory_fraction == 0:
                 self._step_on_host(params_with_groups)
             else:

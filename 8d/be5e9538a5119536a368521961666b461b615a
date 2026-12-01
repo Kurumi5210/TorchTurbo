@@ -1,0 +1,19 @@
+tests/models/test_logits_to_keep.py
+  s_960ebd89cbf121::t_a7f5ecbc332263 56,65,155-156,158
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8dbe5e9538a5119536a368521961666b461b615a",
+  "prompts": {},
+  "sessions": {
+    "s_960ebd89cbf121": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2313d-21e9-7ca2-8c02-7f9dc765e557",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  }
+}

@@ -60,6 +60,7 @@ src/torchturbo/models/qwen3_5/modeling_qwen3_5.py
   s_960ebd89cbf121::t_9c9820e5426cf2 985-986,990,996-998
 src/torchturbo/models/bailing_hybrid/modeling_bailing_moe_v3.py
   s_960ebd89cbf121::t_c0fa88d3d1cfe6 62-63,1513-1517,1521-1522,1700-1701,1703
+  s_960ebd89cbf121::t_1cddaf660d6cf3 1702
 tests/models/deepseek_v4/test_mtp_router_padding.py
   s_960ebd89cbf121::t_2a76917932eeae 75,160
 tests/engine/test_engine_config_loading.py

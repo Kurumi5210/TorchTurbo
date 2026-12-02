@@ -1,0 +1,104 @@
+tests/engine/backends/fsdp2/test_mtp_grad_distributed.py
+  s_960ebd89cbf121::t_14a0ae343b787a 25,44-48
+  s_960ebd89cbf121::t_0fff6c74c5077c 49,76-77
+  s_960ebd89cbf121::t_142bef4f830ef9 1-24,26-41,43,50-75,78-81
+  s_960ebd89cbf121::t_581a238140013e 42
+README_zh.md
+  s_960ebd89cbf121::t_264ce0fd9e8e64 342
+  s_960ebd89cbf121::t_8e323a11768453 331,345
+  s_960ebd89cbf121::t_81580bf7b9eddb 346-347
+  s_960ebd89cbf121::t_390bd6fb246964 338-341,343-344
+tests/engine/test_qk_clip_distributed.py
+  s_960ebd89cbf121::t_6d1c90e99c0b1e 447,488
+tests/engine/test_config.py
+  s_960ebd89cbf121::t_81580bf7b9eddb 650,658,670,677-678
+src/torchturbo/engine/config.py
+  s_960ebd89cbf121::t_8e323a11768453 397-400,1305-1306
+  s_960ebd89cbf121::t_4b691e5054955f 380,877,948-949,1314
+tests/engine/backends/fsdp2/test_mtp_loss.py
+  s_960ebd89cbf121::t_d37dc4c93f834f 16,43-45,51-52
+  s_960ebd89cbf121::t_9f2c16d5548a89 34
+  s_960ebd89cbf121::t_581a238140013e 31-33
+  s_960ebd89cbf121::t_28040eef72e409 13,46-50,53-58,60-61
+  s_960ebd89cbf121::t_1e871fcb5b58ce 1-12,14-15,17-21,23,25-29,71-76,78-81,85-91,94-95,97-105,112-117
+  s_960ebd89cbf121::t_14a0ae343b787a 30,35-42,69,83-84,92-93,96,106-107,118-120,124,134
+  s_960ebd89cbf121::t_685ed7f8d0ab66 22,59,62-68,70,77,82,108-111
+  s_960ebd89cbf121::t_0fff6c74c5077c 24
+  s_960ebd89cbf121::t_ba25687a6f9366 121-123,125-133,135-140
+README.md
+  s_960ebd89cbf121::t_390bd6fb246964 388-392,395-396
+  s_960ebd89cbf121::t_8e323a11768453 381,397
+  s_960ebd89cbf121::t_264ce0fd9e8e64 393-394
+  s_960ebd89cbf121::t_81580bf7b9eddb 398-400
+src/torchturbo/engine/args.py
+  s_960ebd89cbf121::t_4b691e5054955f 121-124,188,461-469,867
+tests/models/qwen3_5/test_mtp.py
+  s_960ebd89cbf121::t_bf40cb905d27d2 83,163,166,184-189
+  s_960ebd89cbf121::t_237490c754f3b6 179
+  s_960ebd89cbf121::t_69116cd56cea73 15,88,150-151,164-165,167-168,183,190
+tests/models/bailing_moe_v3_vl/test_model.py
+  s_960ebd89cbf121::t_1e175aaf47608c 676-677,685-686
+  s_960ebd89cbf121::t_6833a79d8daccc 4,665,668-672,683-684,687-703
+  s_960ebd89cbf121::t_bf40cb905d27d2 663-664
+  s_960ebd89cbf121::t_399cf557e0b675 704-705
+  s_960ebd89cbf121::t_6076af162ae726 666-667,673,675,678-682
+  s_960ebd89cbf121::t_264ce0fd9e8e64 674
+tests/engine/backends/fsdp2/test_chunked_loss.py
+  s_960ebd89cbf121::t_bbd5171d59e17f 17,35
+tests/engine/test_engine_config_loading.py
+  s_960ebd89cbf121::t_81580bf7b9eddb 602,828,832-833,840
+  s_960ebd89cbf121::t_c5515f70df463d 829-831,835-837
+src/torchturbo/engine/backends/fsdp2/backend.py
+  s_960ebd89cbf121::t_264ce0fd9e8e64 935-936,2024
+  s_960ebd89cbf121::t_5a357f9e1d26d7 1968,1981
+  s_960ebd89cbf121::t_27c0e869bd3ad4 836,924-928,931-934,937-943
+  s_960ebd89cbf121::t_33f85edaf9b9c4 1797,1941,2038
+  s_960ebd89cbf121::t_6252ac31c3916c 1791,1796,1940,1943,1945,1952,1955-1957,1966-1967,1974,1976-1979,1982-1983,1986,1991-2002,2004-2005,2007-2010,2014-2023,2025-2037,2039-2040
+  s_960ebd89cbf121::t_6d1c90e99c0b1e 4,1629-1631,1633-1634
+  s_960ebd89cbf121::t_6369929924472a 591,593,1632,1635-1648
+  s_960ebd89cbf121::t_26ccc058b4f45c 1792-1795,1958-1965,1969-1973,1975,1984-1985,1987-1988
+  s_960ebd89cbf121::t_06bc6b4f11bf19 57,592
+tests/engine/backends/fsdp2/test_backend_plan.py
+  s_960ebd89cbf121::t_4de633f67b118c 247-248
+  s_960ebd89cbf121::t_29261dc2d86f33 217,219-246
+  s_960ebd89cbf121::t_e0aa43b5494132 1100-1101,1124,1126,1128,1144-1145
+  s_960ebd89cbf121::t_84b8384e10ed23 215,218,1098-1099,1106,1125
+  s_960ebd89cbf121::t_02ae3368937a0c 21,64
+  s_960ebd89cbf121::t_685ed7f8d0ab66 216
+tests/models/deepseek_v4/test_mtp.py
+  s_960ebd89cbf121::t_d37dc4c93f834f 286-288
+  s_960ebd89cbf121::t_bf40cb905d27d2 274
+  s_960ebd89cbf121::t_70bea11e54a2ea 14,275-276,278-281,291,293,295-306,308-311
+  s_960ebd89cbf121::t_7a4219c1b11c32 312-313
+  s_960ebd89cbf121::t_685ed7f8d0ab66 277,282-285,289-290,292,294,307
+tests/engine/test_args.py
+  s_960ebd89cbf121::t_84b8384e10ed23 232-233,236-237
+tests/models/deepseek_v4/test_mtp_router_padding.py
+  s_960ebd89cbf121::t_131dcf524cd38a 62
+  s_960ebd89cbf121::t_bf40cb905d27d2 70
+  s_960ebd89cbf121::t_3e8b249f332025 14,61,63-69,71-102
+  s_960ebd89cbf121::t_80fff7586dc1e7 103-104
+scripts/runs/config_example.yaml
+  s_960ebd89cbf121::t_4b691e5054955f 128
+  s_960ebd89cbf121::t_c5515f70df463d 127
+src/torchturbo/engine/backends/fsdp2/mtp_grad.py
+  s_960ebd89cbf121::t_06bc6b4f11bf19 3,20-36,95
+  s_960ebd89cbf121::t_0a515d5e846b69 12,14-17,19,100-101,106-110
+  s_960ebd89cbf121::t_1eca256b83c0b7 1-2,4-11,13,18,37-94,96-99,102-105,111-126
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4f0a24b87d1a4d4e4086176ab0ae3d5e385c46e4",
+  "prompts": {},
+  "sessions": {
+    "s_960ebd89cbf121": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2313d-21e9-7ca2-8c02-7f9dc765e557",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": null
+    }
+  }
+}

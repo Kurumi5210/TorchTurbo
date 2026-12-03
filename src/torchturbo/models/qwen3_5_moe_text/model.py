@@ -12,10 +12,14 @@ from torchturbo.models.qwen3_5_moe.model import (
 from torchturbo.runtime import get_device_runtime
 
 from ..base import TurboModel
+from ..modules import register_mtp_head
 from ..modules.attention.gdn import build_gdn_sp_forward
 from ..registry import register_model
 from .configuration_qwen3_5_moe_text import Qwen3_5MoeTextConfig
 from .modeling_qwen3_5_moe_text import Qwen3_5MoeTextForCausalLM
+
+
+register_mtp_head(Qwen3_5MoeTextForCausalLM, "mtp", direct_inputs=True)
 
 
 @register_model(

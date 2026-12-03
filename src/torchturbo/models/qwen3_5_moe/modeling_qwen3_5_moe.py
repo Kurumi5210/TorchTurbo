@@ -1516,14 +1516,16 @@ class Qwen3_5MoeMultiTokenPredictor(nn.Module):
         attention_mask: torch.Tensor | None = None,
         position_ids: torch.LongTensor | None = None,
         pad_token_id: int = 0,
+        mtp_detach_heads: bool = False,
         **kwargs,
     ) -> list[torch.Tensor]:
         mtp_outputs: list[torch.Tensor] = []
         cur_input_ids = input_ids
-        cur_hidden = hidden_states
+        cur_hidden = hidden_states.detach() if mtp_detach_heads else hidden_states
         for layer in self.layers:
             cur_input_ids = _roll_left_one(cur_input_ids, fill=pad_token_id)
             nxt_embeds = embed_tokens(cur_input_ids)
+            nxt_embeds = nxt_embeds.detach() if mtp_detach_heads else nxt_embeds
 
             normed_embeds = self.pre_fc_norm_embedding(nxt_embeds)
             normed_hidden = self.pre_fc_norm_hidden(cur_hidden)
@@ -2296,6 +2298,7 @@ class Qwen3_5MoeForConditionalGeneration(Qwen3_5MoePreTrainedModel, GenerationMi
         mm_token_type_ids: torch.IntTensor | None = None,
         cache_position: torch.LongTensor | None = None,
         logits_to_keep: int | torch.Tensor = 0,
+        mtp_detach_heads: bool = False,
         **kwargs: Unpack[TransformersKwargs],
     ) -> tuple | Qwen3_5MoeCausalLMOutputWithPast:
         r"""
@@ -2388,6 +2391,7 @@ class Qwen3_5MoeForConditionalGeneration(Qwen3_5MoePreTrainedModel, GenerationMi
                 attention_mask=attention_mask,
                 position_ids=position_ids[0] if position_ids is not None and position_ids.ndim == 3 and position_ids.shape[0] == 4 else position_ids,
                 pad_token_id=int(getattr(self.config.text_config, "pad_token_id", 0) or 0),
+                mtp_detach_heads=mtp_detach_heads,
                 **kwargs,
             )
             mtp_logits = [self.lm_head(h) for h in mtp_hidden_states]

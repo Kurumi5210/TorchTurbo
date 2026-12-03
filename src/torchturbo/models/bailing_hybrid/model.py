@@ -1,20 +1,29 @@
+from collections.abc import Iterable
+
+from torch import nn
 from typing_extensions import override
 
 from transformers import AutoModelForCausalLM
 
+from torchturbo.engine.config import ParameterGroup
 from torchturbo.engine.optimizers import OptimizerRecipe
 from torchturbo.runtime import get_device_runtime
 
 from ..registry import register_model
 from ..base import TurboModel
+from ..modules import register_mtp_head
 from ..weight_converter import BaseWeightConverter
 from .configuration_bailing_moe_v3 import BailingMoeV3Config
 from .modeling_bailing_moe_v3 import BailingMoeV3ForCausalLM
+
 
 class BailingV3WeightConverter(BaseWeightConverter):
     @override
     def get_hf_gate_bias_name(self):
         return "gate.expert_bias"
+
+
+register_mtp_head(BailingMoeV3ForCausalLM, "model", "mtp_hidden_states")
 
 
 @register_model(
@@ -23,6 +32,24 @@ class BailingV3WeightConverter(BaseWeightConverter):
 class TurboBailingMoeV3ForCausalLM(TurboModel, BailingMoeV3ForCausalLM):
     config_class = BailingMoeV3Config
     base_model_prefix = "model"
+
+    @override
+    def get_parameter_groups(
+        self,
+    ) -> dict[ParameterGroup, Iterable[tuple[str, nn.Parameter]]]:
+        groups = super().get_parameter_groups()
+        mtp_prefixes = tuple(
+            f"model.layers.{i}."
+            for i in range(self.model.config.num_hidden_layers, len(self.model.layers))
+        )
+        if mtp_prefixes:
+            groups[ParameterGroup.MTP] = tuple(
+                (name, p) for name, p in self.named_parameters() if name.startswith(mtp_prefixes)
+            )
+            groups[ParameterGroup.LANGUAGE_MODEL] = (
+                (name, p) for name, p in self.named_parameters() if not name.startswith(mtp_prefixes)
+            )
+        return groups
 
     @override
     def get_weight_converter(self, parallel_context, model_path):

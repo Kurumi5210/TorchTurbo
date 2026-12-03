@@ -19,6 +19,7 @@ from ..bailing_hybrid.attention import (
 )
 from ..bailing_hybrid.model import BailingV3WeightConverter
 from ..base import TurboVLMModel
+from ..modules import register_mtp_head
 from ..modules.attention.ulysses import SequenceParallelInputSlicingSpec
 from ..registry import register_model
 from .configuration_bailing_moe_v3_vl import BailingMoeV3VLConfig
@@ -42,6 +43,9 @@ class BailingVLWeightConverter(BailingV3WeightConverter):
     ) -> None:
         super().__init__(model, parallel_context, model_path)
         self.config = model.config.text_config
+
+
+register_mtp_head(BailingMoeV3VLForConditionalGeneration, "model", "mtp_hidden_states")
 
 
 @register_model(
@@ -94,11 +98,19 @@ class TurboBailingMoeV3VLForConditionalGeneration(
         self,
     ) -> dict[ParameterGroup, Iterable[tuple[str, nn.Parameter]]]:
         groups = super().get_parameter_groups()
+        mtp_prefixes = tuple(
+            f"model.layers.{i}."
+            for i in range(self.model.config.num_hidden_layers, len(self.model.layers))
+        )
+        if mtp_prefixes:
+            groups[ParameterGroup.MTP] = tuple(
+                (name, p) for name, p in self.named_parameters() if name.startswith(mtp_prefixes)
+            )
         groups[ParameterGroup.LANGUAGE_MODEL] = (
             (name, parameter)
             for name, parameter in self.named_parameters()
-            if name.startswith("lm_head.")
-            or (name.startswith("model.") and not name.startswith("model.visual."))
+            if name.startswith(("lm_head.", "model."))
+            and not name.startswith(("model.visual.", *mtp_prefixes))
         )
         return groups
 

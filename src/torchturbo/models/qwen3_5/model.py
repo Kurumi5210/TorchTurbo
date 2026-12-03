@@ -12,6 +12,7 @@ from torchturbo.runtime import get_device_runtime
 
 from ...engine.config import ParameterGroup
 from ..base import TurboVLMModel
+from ..modules import register_mtp_head
 from ..modules.attention.gdn import build_gdn_sp_forward
 from ..modules.attention.ulysses import SequenceParallelInputSlicingSpec
 from ..registry import register_model
@@ -26,6 +27,9 @@ class Qwen3_5WeightConverter(BaseWeightConverter):
         if hasattr(config, "text_config"):
             self.config = config.text_config
             self.model_type = self.config.model_type
+
+
+register_mtp_head(Qwen3_5ForConditionalGeneration, "mtp", direct_inputs=True)
 
 
 @register_model(

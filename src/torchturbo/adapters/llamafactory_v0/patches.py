@@ -10,6 +10,7 @@ from collections.abc import Callable
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from ...engine.config import ParameterGroup
 from ...logging import get_logger
 from ...registry import BasePatch
 
@@ -921,7 +922,14 @@ class AcceleratorPatch(BasePatch):
         self._orig_clip_grad_norm = Accelerator.clip_grad_norm_
 
         def _patched_clip_grad_norm(accel_self, parameters, max_norm, norm_type=2):
-            return engine.backend.clip_grad_norm_(parameters, max_norm, norm_type)
+            mtp_parameters = ()
+            mtp = engine.config.mtp
+            if mtp.enabled and mtp.detach_heads and engine.model is not None:
+                group = engine.model.get_parameter_groups().get(ParameterGroup.MTP, ())
+                mtp_parameters = (parameter for _, parameter in group)
+            return engine.backend.clip_grad_norm_(
+                parameters, max_norm, norm_type, mtp_parameters=mtp_parameters
+            )
 
         Accelerator.clip_grad_norm_ = _patched_clip_grad_norm
         logger.info_rank0(

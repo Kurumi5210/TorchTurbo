@@ -14,6 +14,7 @@ import os
 import sys
 import types
 from types import SimpleNamespace
+from unittest.mock import ANY, Mock
 
 import pytest
 import torch
@@ -54,6 +55,7 @@ from torchturbo.engine.backends.fsdp2.config import (  # noqa: E402
 from torchturbo.engine.config import (  # noqa: E402
     DistributedBackend,
     MixedPrecisionPolicy,
+    MTPConfig,
     ParameterGroup,
 )
 
@@ -567,6 +569,28 @@ def test_accelerator_keeps_engine_optimizer_state_placement():
 
     assert trainer.accelerator.prepare_optimizer(raw_optimizer) is raw_optimizer
     assert calls == [(raw_optimizer, False)]
+
+
+@pytest.mark.parametrize("detach_heads", [False, True])
+def test_accelerator_passes_mtp_parameters_for_clipping(detach_heads):
+    from torchturbo.adapters.msswift.trainer import install_clip_override
+
+    clip = Mock(return_value=torch.tensor(3.0))
+    model = torch.nn.Linear(2, 1)
+    model.get_parameter_groups = Mock(return_value={ParameterGroup.MTP: (("bias", model.bias),)})
+    engine = SimpleNamespace(
+        model=model,
+        config=SimpleNamespace(mtp=MTPConfig(enabled=True, detach_heads=detach_heads)),
+        backend=SimpleNamespace(clip_grad_norm_=clip),
+    )
+    trainer = SimpleNamespace(accelerator=SimpleNamespace())
+    install_clip_override(trainer, engine)
+
+    parameters = model.parameters()
+    assert trainer.accelerator.clip_grad_norm_(parameters, 1.0, norm_type=1) == 3.0
+    clip.assert_called_once_with(parameters, 1.0, norm_type=1, mtp_parameters=ANY)
+    assert tuple(clip.call_args.kwargs["mtp_parameters"]) == ((model.bias,) if detach_heads else ())
+    assert model.get_parameter_groups.call_count == int(detach_heads)
 
 
 def test_checkpoint_hooks_use_engine_optimizer(monkeypatch):

@@ -14,6 +14,7 @@ from torch.optim import Optimizer
 from torch.optim.lr_scheduler import LRScheduler
 
 from ...engine import CPUOffloadMode
+from ...engine.config import ParameterGroup
 from ...engine.distributed import assert_finite
 from ...engine.checkpoint import CheckpointFormat
 from ...engine.checkpoint.layout import validate_output_dir
@@ -35,7 +36,14 @@ def install_clip_override(trainer, engine) -> None:
         return
 
     def _clip(parameters, max_norm, *args, **kwargs):
-        norm = backend.clip_grad_norm_(parameters, max_norm, *args, **kwargs)
+        mtp_parameters = ()
+        mtp = engine.config.mtp
+        if mtp.enabled and mtp.detach_heads and engine.model is not None:
+            group = engine.model.get_parameter_groups().get(ParameterGroup.MTP, ())
+            mtp_parameters = (parameter for _, parameter in group)
+        norm = backend.clip_grad_norm_(
+            parameters, max_norm, *args, mtp_parameters=mtp_parameters, **kwargs
+        )
         try:
             return float(norm)
         except (TypeError, ValueError):

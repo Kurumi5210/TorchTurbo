@@ -1,7 +1,7 @@
 """FSDP2 distributed backend — ``torch.distributed.fsdp.fully_shard``."""
 
 import functools
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from types import MappingProxyType, MethodType
 from typing import Any, Optional
@@ -49,7 +49,7 @@ from torchturbo.utils.torch_utils import torch_version
 
 from ....logging import get_logger
 from ...backend_registry import register_backend
-from ...config import EngineConfig
+from ...config import EngineConfig, ParameterGroup
 from ...distributed import assert_finite, init_process_group_if_needed
 from ..base import BaseBackend
 from .checkpoint import FSDP2CheckpointManager
@@ -133,6 +133,7 @@ class FSDP2Backend(BaseBackend):
         self.fsdp_config: FSDPConfig = config.backend_config
         # Manages the optimizer returned by prepare_optimizer().
         self._optimizer_memory: OptimizerMemoryController | None = None
+        self._mtp_param_ids: set[int] = set()
 
         offload = self.fsdp_config.cpu_offload
         if offload.enabled and (
@@ -587,6 +588,13 @@ class FSDP2Backend(BaseBackend):
         # Register after loading or materialization because assign=True can
         # replace parameter objects and discard hooks registered earlier.
         self._register_no_shard_params_grad_sync(model)
+        self._mtp_param_ids = set()
+        if self.config.mtp.enabled and self.config.mtp.detach_heads:
+            get_parameter_groups = getattr(model, "get_parameter_groups", None)
+            if callable(get_parameter_groups):
+                self._mtp_param_ids = {
+                    id(param) for _, param in get_parameter_groups().get(ParameterGroup.MTP, ())
+                }
         return model
 
     def _build_fsdp_kwargs(
@@ -1093,10 +1101,48 @@ class FSDP2Backend(BaseBackend):
         inputs: dict[str, Any],
         *,
         use_chunked_loss: bool,
+        detach_heads: bool = False,
     ) -> tuple[Any, list[torch.Tensor] | None]:
-        """Run LM forward, optionally replacing its output head with a no-op."""
+        """Run LM forward with draft head detachment or hidden states for chunked CE."""
         if not use_chunked_loss:
-            return model(**inputs), None
+            if not detach_heads:
+                return model(**inputs), None
+            lm_head = model.get_lm_head()
+            if lm_head is None:
+                return model(**inputs), None
+
+            original = lm_head.forward
+            had_forward = "forward" in vars(lm_head)
+            calls = 0
+
+            def wrapped_forward(*f_args: Any, **f_kwargs: Any) -> torch.Tensor:
+                nonlocal calls
+                calls += 1
+                # The model projects the main logits before the MTP drafts.
+                if calls == 1:
+                    return original(*f_args, **f_kwargs)
+
+                # FSDP's pre-forward hook has unsharded the head at this point.
+                shadowed: list[tuple[nn.Module, str]] = []
+                try:
+                    for child in lm_head.modules():
+                        for name, param in child._parameters.items():
+                            if param is not None and param.requires_grad and name not in vars(child):
+                                object.__setattr__(child, name, param.detach())
+                                shadowed.append((child, name))
+                    return original(*f_args, **f_kwargs)
+                finally:
+                    for child, name in shadowed:
+                        object.__delattr__(child, name)
+
+            object.__setattr__(lm_head, "forward", wrapped_forward)
+            try:
+                return model(**inputs), None
+            finally:
+                if had_forward:
+                    object.__setattr__(lm_head, "forward", original)
+                else:
+                    object.__delattr__(lm_head, "forward")
 
         forward_inputs = dict(inputs)
         forward_inputs["return_dict"] = True
@@ -1623,7 +1669,27 @@ class FSDP2Backend(BaseBackend):
         self.device_runtime.synchronize()  # D2H complete; chunk_dev freed on return
 
     @torch.no_grad()
-    def clip_grad_norm_(self, parameters, max_norm=1.0, norm_type=2.0):
+    def clip_grad_norm_(
+        self, parameters: Iterable[nn.Parameter], max_norm: float = 1.0, norm_type: float = 2.0
+    ) -> torch.Tensor:
+        """Clip detached MTP predictors separately and return the main model norm."""
+        mtp_param_ids = getattr(self, "_mtp_param_ids", ())
+        if not (self.config.mtp.enabled and self.config.mtp.detach_heads and mtp_param_ids):
+            return self._clip_grad_norm_group(parameters, max_norm, norm_type)
+        main_params = []
+        mtp_params = []
+        for param in parameters:
+            if id(param) in mtp_param_ids:
+                mtp_params.append(param)
+            else:
+                main_params.append(param)
+
+        main_norm = self._clip_grad_norm_group(main_params, max_norm, norm_type)
+        if mtp_params:
+            self._clip_grad_norm_group(mtp_params, max_norm, norm_type)
+        return main_norm
+
+    def _clip_grad_norm_group(self, parameters, max_norm, norm_type):
         offload = self.fsdp_config.cpu_offload
         params = []
         grads = []
@@ -1749,10 +1815,20 @@ class FSDP2Backend(BaseBackend):
 
         use_chunked_loss = self.config.loss_chunk.enabled and model.training
         mtp_loss_scaling_factor = self.config.mtp.loss_scaling_factor
+        detach_heads = (
+            self.config.mtp.enabled
+            and self.config.mtp.detach_heads
+            and model.training
+            and torch.is_grad_enabled()
+        )
+        if detach_heads:
+            inputs["mtp_detach_heads"] = True
+
         outputs, chunk_hidden_states = self._forward_for_lm_loss(
             model,
             inputs,
             use_chunked_loss=use_chunked_loss,
+            detach_heads=detach_heads,
         )
         dspark_loss_fn = getattr(outputs, "dspark_loss_fn", None)
 
@@ -1768,6 +1844,7 @@ class FSDP2Backend(BaseBackend):
             num_items_in_batch=num_items_in_batch,
             mtp_loss_scaling_factor=mtp_loss_scaling_factor,
             loss_scale=loss_scale,
+            detach_heads=detach_heads,
         )
         if dspark_loss_fn is not None:
             outputs.dspark_loss_fn = None
@@ -1940,6 +2017,7 @@ class FSDP2Backend(BaseBackend):
         mtp_loss_scaling_factor: float,
         cu_seq_lens: torch.Tensor | None = None,
         loss_scale: torch.Tensor | None = None,
+        detach_heads: bool = False,
     ) -> tuple[torch.Tensor, tuple[torch.Tensor, ...]]:
         """Compute the total and per-stream LM losses with sequence parallelism."""
         if chunk_hidden_states is not None:
@@ -1961,15 +2039,29 @@ class FSDP2Backend(BaseBackend):
                 hidden_states[0],
                 loss_anchor,
             ) = self._prepare_chunk_loss_lm_head(model, hidden_states[0])
-            total_loss, component_losses = chunk_loss(
-                hidden_states,
-                shifted_labels,
-                lm_head=lm_head_weight,
-                normalizers=normalizers,
-                loss_scaling_factors=loss_scaling_factors,
-                loss_scale=shifted_loss_scale,
-                chunk_size=self.config.loss_chunk.chunk_size,
-            )
+
+            def compute_chunk_loss(
+                streams: slice, weight: torch.Tensor,
+            ) -> tuple[torch.Tensor, torch.Tensor]:
+                return chunk_loss(
+                    hidden_states[streams],
+                    shifted_labels[streams],
+                    lm_head=weight,
+                    normalizers=normalizers[streams],
+                    loss_scaling_factors=loss_scaling_factors[streams],
+                    loss_scale=None if shifted_loss_scale is None else shifted_loss_scale[streams],
+                    chunk_size=self.config.loss_chunk.chunk_size,
+                )
+
+            if detach_heads and len(hidden_states) > 1 and mtp_loss_scaling_factor != 0.0:
+                main_loss, main_metrics = compute_chunk_loss(slice(1), lm_head_weight)
+                draft_loss, draft_metrics = compute_chunk_loss(
+                    slice(1, None), lm_head_weight.detach()
+                )
+                total_loss = main_loss + draft_loss
+                component_losses = torch.cat((main_metrics, draft_metrics))
+            else:
+                total_loss, component_losses = compute_chunk_loss(slice(None), lm_head_weight)
             # The anchor is always zero. It only requires grad when the main
             # hidden state is detached, where the wrapped positional input
             # cannot trigger FSDP's callbacks (for example, head-only training).

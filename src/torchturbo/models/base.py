@@ -213,10 +213,22 @@ class TurboModel:
     def get_parameter_groups(
         self,
     ) -> dict[ParameterGroup, Iterable[tuple[str, nn.Parameter]]]:
-        return {
+        groups: dict[ParameterGroup, Iterable[tuple[str, nn.Parameter]]] = {
             ParameterGroup.ALL: self.named_parameters(),
-            ParameterGroup.LANGUAGE_MODEL: self.named_parameters(),
         }
+        mtp = getattr(self, "mtp", None)
+        mtp_named = list(mtp.named_parameters(prefix="mtp")) if isinstance(mtp, nn.Module) else []
+        if mtp_named:
+            mtp_param_ids = {id(param) for _, param in mtp_named}
+            groups[ParameterGroup.LANGUAGE_MODEL] = (
+                (name, param)
+                for name, param in self.named_parameters()
+                if id(param) not in mtp_param_ids
+            )
+            groups[ParameterGroup.MTP] = tuple(mtp_named)
+        else:
+            groups[ParameterGroup.LANGUAGE_MODEL] = self.named_parameters()
+        return groups
 
     def get_optimizer_recipe(self, optimizer_name: str) -> OptimizerRecipe:
         """Return model semantics for an engine-managed optimizer.

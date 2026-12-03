@@ -378,16 +378,41 @@ Most environment variables have corresponding higher-priority `--tt_*` CLI argum
 | Batch size | `--tt_gbs` |
 | Memory | `--tt_gradient_checkpointing` / `--tt_ac_use_reentrant` / `--tt_cpu_offload` |
 | Prefetching | `--tt_prefetch_strategy` / `--tt_prefetch_direction` / `--tt_forward_prefetch_depth` / `--tt_backward_prefetch_depth` |
-| MTP / MoE loss | `--tt_enable_mtp` / `--tt_mtp_loss_scaling_factor` / `--tt_mtp_log_loss` / `--tt_moe_aux_loss_coeff` / `--tt_moe_z_loss_coeff` / `--tt_enable_chunk_loss` / `--tt_loss_chunk_size` |
+| MTP / MoE loss | `--tt_enable_mtp` / `--tt_mtp_loss_scaling_factor` / `--tt_mtp_log_loss` / `--tt_mtp_detach_heads` / `--tt_moe_aux_loss_coeff` / `--tt_moe_z_loss_coeff` / `--tt_enable_chunk_loss` / `--tt_loss_chunk_size` |
 | DeepSeek-V4 DSpark (needs MTP and a DSpark checkpoint) | `--tt_enable_dspark` / `--tt_dspark_loss_scaling_factor` / `--tt_dspark_num_anchors` / `--tt_dspark_loss_decay_gamma` / `--tt_dspark_ce_loss_alpha` / `--tt_dspark_l1_loss_alpha` / `--tt_dspark_confidence_loss_alpha` |
 | VLM freezing | `--tt_freeze_vision_tower` / `--tt_freeze_multi_modal_projector` / `--tt_freeze_language_model` |
 | Diffusion models (LLaDA2) | `--tt_cap_lambda` / `--tt_bd_mask_low` / `--tt_bd_mask_high` / `--tt_bd_block_size` |
 | Checkpointing | `--tt_hf_export` |
 | Profiling, metrics, and logging | `--tt_profiling` / `--tt_memory_snapshot_steps` / `--tt_log_mfu` / `--tt_card_name` / `--tt_log_level` |
 
+With MTP enabled, setting `engine_config.mtp.detach_heads: true` or passing
+`--tt_mtp_detach_heads` (default `false`) makes FSDP2 pass
+`mtp_detach_heads=True` to `model.forward()` when computing the training loss.
+The model detaches the backbone hidden states passed to the draft predictor
+and disables gradient tracking for its shared token embedding lookups.
+Calling `model(..., labels=labels, mtp_detach_heads=True)` directly applies
+these same rules to the predictor inputs. The model uses the trainable weights
+of the shared `lm_head` to compute draft logits.
+
+FSDP2 also detaches the shared `lm_head` weights for draft logits in both
+regular and chunked cross-entropy. With one `loss.backward()` on the combined
+FSDP2 loss, the main loss trains the backbone, embeddings, and output head,
+and the draft loss trains only the draft predictor.
+
+The default activation checkpointing plans checkpoint decoder or draft layers.
+If a custom plan checkpoints the shared output head itself, replay reads its
+trainable weights and can propagate draft gradients to the head or raise a
+checkpoint error.
+
+Models with draft parameters expose them through `ParameterGroup.MTP`, disjoint
+from `ParameterGroup.LANGUAGE_MODEL`. For example,
+`FreezePolicy.from_list(["mtp"])` freezes the predictor. With `detach_heads`
+enabled, FSDP2 clips draft and main gradients independently at the configured norm limit.
+
 DeepSeek-V4 MTP and DSpark jointly train the backbone and draft modules, including
 the shared embedding and output head. DSpark stops gradients through its reference
 distributions while allowing gradients through the backbone context features.
+DeepSeek-V4 MTP and DSpark do not yet support `mtp.detach_heads`.
 
 ## Adding a New Model
 

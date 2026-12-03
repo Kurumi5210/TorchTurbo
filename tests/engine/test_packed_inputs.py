@@ -115,7 +115,7 @@ def test_text_batch_without_positions_gets_contiguous_default():
         pass
 
     backend._forward_for_lm_loss = (
-        lambda model, inputs, use_chunked_loss: captured.update(inputs) or (_Outputs(), None)
+        lambda model, inputs, **kwargs: captured.update(inputs) or (_Outputs(), None)
     )
     backend._compute_lm_loss_with_sp = (
         lambda **kw: (torch.tensor(0.0), (torch.tensor(0.0),))
@@ -154,7 +154,7 @@ def test_multimodal_batch_without_positions_keeps_none_for_mrope():
         pass
 
     backend._forward_for_lm_loss = (
-        lambda model, inputs, use_chunked_loss: captured.update(inputs) or (_Outputs(), None)
+        lambda model, inputs, **kwargs: captured.update(inputs) or (_Outputs(), None)
     )
     backend._compute_lm_loss_with_sp = (
         lambda **kw: (torch.tensor(0.0), (torch.tensor(0.0),))

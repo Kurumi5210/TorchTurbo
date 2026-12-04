@@ -161,7 +161,10 @@ class TurboQwen4ExpForConditionalGeneration(
         for module in self.modules():
             if isinstance(module, Qwen4ExpTextRMSNorm) and module.group_size is not None:
                 module._norm = MethodType(_group_rms_norm, module)
-        for layer in self.model.language_model.layers:
+        layers = list(self.model.language_model.layers)
+        if self.mtp is not None:
+            layers.extend(self.mtp.layers)
+        for layer in layers:
             if layer.layer_type == "full_attention":
                 layer.self_attn.forward = MethodType(qsa_forward, layer.self_attn)
             if layer.ple is not None:
@@ -262,7 +265,11 @@ class TurboQwen4ExpForConditionalGeneration(
             sp_group, sp_size, sp_rank
         )
 
-        for layer in language_model.layers:
+        layers = list(language_model.layers)
+        if self.mtp is not None:
+            self.mtp.sp_rank = sp_rank
+            layers.extend(self.mtp.layers)
+        for layer in layers:
             if layer.layer_type == "linear_attention":
                 linear_attention = layer.linear_attn
                 linear_attention.forward = MethodType(gdn_forward, linear_attention)

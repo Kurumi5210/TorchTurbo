@@ -21,6 +21,7 @@
 import itertools
 import math
 from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass
 
 import torch
@@ -62,6 +63,8 @@ from transformers.vision_utils import (
     get_vision_position_ids,
 )
 
+from ...utils.flash_attn_utils import cu_seqlens_to_segment_ids
+from ..modules.moe.moe_layer import BaseMoELayer, MoERuntimeInputs
 from .configuration_qwen4_exp import (
     Qwen4ExpConfig,
     Qwen4ExpTextConfig,
@@ -1346,6 +1349,64 @@ class Qwen4ExpPreTrainedModel(PreTrainedModel):
             init.zeros_(module.conv1d.weight)
 
 
+class Qwen4ExpMultiTokenPredictor(Qwen4ExpPreTrainedModel):
+    """Fuse the final HC streams with the next token's embedding to predict t+2."""
+
+    config_class = Qwen4ExpTextConfig
+
+    def __init__(self, config: Qwen4ExpTextConfig) -> None:
+        config = copy(config)
+        config.num_hidden_layers = 1
+        config.layer_types = ["full_attention"]
+        config.ple_layer_ids = []
+        super().__init__(config)
+        hidden_size = config.hidden_size
+        self.pre_fc_norm_embedding = Qwen4ExpTextRMSNorm(hidden_size, eps=config.rms_norm_eps)
+        self.pre_fc_norm_hidden = Qwen4ExpTextRMSNorm(config.hc_count * hidden_size, eps=config.rms_norm_eps)
+        self.fc_embedding = nn.Linear(hidden_size, hidden_size, bias=False)
+        self.fc_hidden = nn.Linear(hidden_size, hidden_size, bias=False)
+        self.layers = nn.ModuleList([Qwen4ExpTextDecoderLayer(config, 0)])
+        self.hyper_connection_mixer = Qwen4ExpTextGatedResidual(config, use_combine=False)
+        self.sp_rank = 0
+        self.post_init()
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        global_embeddings: torch.Tensor,
+        position_embeddings: tuple[torch.Tensor, torch.Tensor],
+        attention_mask: torch.Tensor | None,
+        token_mask: torch.Tensor | None,
+        **kwargs: Unpack[TransformersKwargs],
+    ) -> torch.Tensor:
+        # Select t+1 from the global VLM embeddings, including across an SP shard boundary.
+        batch, length, _ = global_embeddings.shape
+        local_length = hidden_states.size(1)
+        start = self.sp_rank * local_length
+        stop = start + local_length
+        next_positions = torch.arange(start + 1, stop + 1, device=global_embeddings.device)
+        valid = (next_positions < length).expand(batch, -1)
+        next_positions = next_positions.clamp(max=length - 1)
+        cu = kwargs.get("cu_seq_lens_q")
+        if cu is not None:
+            segments = cu_seqlens_to_segment_ids(cu, length).to(next_positions.device)
+            current = segments[:, start:stop]
+            valid = valid & (current != 0) & (current == segments.index_select(1, next_positions))
+        elif token_mask is not None and token_mask.ndim == 2:
+            tokens = token_mask.bool()
+            valid = valid & tokens[:, start:stop] & tokens.index_select(1, next_positions)
+
+        next_embeddings = global_embeddings.index_select(1, next_positions).masked_fill(~valid.unsqueeze(-1), 0)
+        token = self.fc_embedding(self.pre_fc_norm_embedding(next_embeddings))
+        streams = self.pre_fc_norm_hidden(hidden_states).unflatten(-1, (self.config.hc_count, self.config.hidden_size))
+        fused = (self.fc_hidden(streams) + token.unsqueeze(-2)).flatten(-2)
+        layer = self.layers[0]
+        if isinstance(layer.mlp, BaseMoELayer):
+            layer.mlp.set_runtime_inputs(MoERuntimeInputs(padding_mask=~valid))
+        hidden_states = layer(fused, position_embeddings=position_embeddings, attention_mask=attention_mask, **kwargs)
+        return self.hyper_connection_mixer(hidden_states)
+
+
 @dataclass
 class Qwen4ExpModelOutputWithPast(BaseModelOutputWithPast):
     r"""
@@ -1356,6 +1417,7 @@ class Qwen4ExpModelOutputWithPast(BaseModelOutputWithPast):
 
     rope_deltas: torch.LongTensor | None = None
     router_logits: tuple[torch.FloatTensor] | None = None
+    mtp_hidden_state: torch.Tensor | None = None
 
 
 class Qwen4ExpTextModel(Qwen4ExpPreTrainedModel):
@@ -1389,6 +1451,7 @@ class Qwen4ExpTextModel(Qwen4ExpPreTrainedModel):
         inputs_embeds: torch.FloatTensor | None = None,
         use_cache: bool | None = None,
         ple_input_ids: torch.Tensor | None = None,
+        mtp_inputs: tuple[Qwen4ExpMultiTokenPredictor, torch.Tensor] | None = None,
         **kwargs: Unpack[TransformersKwargs],
     ) -> BaseModelOutputWithPast:
         r"""
@@ -1479,11 +1542,16 @@ class Qwen4ExpTextModel(Qwen4ExpPreTrainedModel):
                 **kwargs,
             )
 
+        draft = None
+        if mtp_inputs is not None:
+            predictor, global_embeddings = mtp_inputs
+            draft = predictor(hidden_states, global_embeddings, position_embeddings, indexed_attention_mask, conv_mask, **kwargs)
         hidden_states = self.hyper_connection_mixer(hidden_states)
 
         return Qwen4ExpModelOutputWithPast(
             last_hidden_state=hidden_states,
             past_key_values=past_key_values,
+            mtp_hidden_state=draft,
         )
 
     def reverse_embedding(self, inputs_embeds: torch.Tensor) -> torch.Tensor:
@@ -2291,6 +2359,7 @@ class Qwen4ExpModel(Qwen4ExpPreTrainedModel):
         video_grid_thw: torch.LongTensor | None = None,
         mm_token_type_ids: torch.IntTensor | None = None,
         mm_encoder_outputs: dict[str, BaseModelOutputWithPooling] | None = None,
+        mtp: Qwen4ExpMultiTokenPredictor | None = None,
         **kwargs: Unpack[TransformersKwargs],
     ) -> tuple | Qwen4ExpModelOutputWithPast:
         # Swift may provide multimodal-fused embeddings together with the
@@ -2361,6 +2430,7 @@ class Qwen4ExpModel(Qwen4ExpPreTrainedModel):
             past_key_values=past_key_values,
             inputs_embeds=inputs_embeds,
             ple_input_ids=ple_input_ids,
+            mtp_inputs=(mtp, inputs_embeds) if mtp is not None else None,
             **kwargs,
         )
 
@@ -2381,6 +2451,7 @@ class Qwen4ExpCausalLMOutputWithPast(CausalLMOutputWithPast):
     rope_deltas: torch.LongTensor | None = None
     router_logits: tuple[torch.FloatTensor] | None = None
     aux_loss: torch.FloatTensor | None = None
+    mtp_logits: list[torch.Tensor] | None = None
 
 
 class Qwen4ExpForConditionalGeneration(Qwen4ExpPreTrainedModel, GenerationMixin):
@@ -2395,6 +2466,7 @@ class Qwen4ExpForConditionalGeneration(Qwen4ExpPreTrainedModel, GenerationMixin)
         super().__init__(config)
         self.model = Qwen4ExpModel(config)
         self.lm_head = nn.Linear(config.text_config.hidden_size, config.text_config.vocab_size, bias=False)
+        self.mtp = Qwen4ExpMultiTokenPredictor(config.text_config) if config.num_nextn_predict_layers else None
 
         self.post_init()
 
@@ -2498,6 +2570,7 @@ class Qwen4ExpForConditionalGeneration(Qwen4ExpPreTrainedModel, GenerationMixin)
             inputs_embeds=inputs_embeds,
             mm_encoder_outputs=mm_encoder_outputs,
             output_router_logits=output_router_logits,
+            mtp=self.mtp if self.training else None,
             **kwargs,
         )
 
@@ -2535,6 +2608,10 @@ class Qwen4ExpForConditionalGeneration(Qwen4ExpPreTrainedModel, GenerationMixin)
             attentions=outputs.attentions,
             rope_deltas=outputs.rope_deltas,
             router_logits=outputs.router_logits,
+            mtp_logits=(
+                [self.lm_head(outputs.mtp_hidden_state[:, slice_indices, :])]
+                if outputs.mtp_hidden_state is not None else None
+            ),
         )
 
     def _prepare_position_ids_for_generation(self, inputs_tensor, model_kwargs):

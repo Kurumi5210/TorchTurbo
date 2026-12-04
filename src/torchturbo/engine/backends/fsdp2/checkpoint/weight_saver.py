@@ -54,7 +54,10 @@ def _sync_mtp_layer_count(config_path: Path, runtime_config: dict[str, Any]) -> 
     with open(config_path) as config_file:
         data = json.load(config_file)
     changed = False
-    for *parents, key in _MTP_LAYER_COUNT_PATHS:
+    paths = _MTP_LAYER_COUNT_PATHS
+    if data.get("model_type") == "qwen4_exp" and data["text_config"].get("mtp"):
+        paths += (("text_config", "mtp", "num_hidden_layers"),)
+    for *parents, key in paths:
         source_section = data
         runtime_section = runtime_config
         for parent in parents:

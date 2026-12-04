@@ -24,6 +24,7 @@ from torchturbo.models.qwen3_5_moe.configuration_qwen3_5_moe import (
     Qwen3_5MoeConfig,
     Qwen3_5MoeTextConfig,
 )
+from torchturbo.models.qwen4_exp.configuration_qwen4_exp import Qwen4ExpConfig
 
 
 def _disable_mtp(config):
@@ -48,6 +49,10 @@ def _disable_mtp(config):
             [("text_config", "mtp_num_hidden_layers")],
         ),
         (
+            lambda: Qwen4ExpConfig(text_config={"mtp_num_hidden_layers": 1, "mtp": {"num_hidden_layers": 1}}),
+            [("text_config", "mtp_num_hidden_layers"), ("text_config", "mtp", "num_hidden_layers")],
+        ),
+        (
             lambda: BailingMoeV3VLConfig(text_config={"num_nextn_predict_layers": 2}),
             [
                 ("text_config", "num_nextn_predict_layers"),
@@ -55,10 +60,11 @@ def _disable_mtp(config):
             ],
         ),
     ],
-    ids=["top_level", "mtp_num_hidden_layers", "text_config_alias", "text_and_llm_config"],
+    ids=["top_level", "mtp_num_hidden_layers", "text_config_alias", "flash_next", "text_and_llm_config"],
 )
 def test_disabled_mtp_updates_only_the_mtp_layer_count(tmp_path, make_config, mtp_paths):
     config = make_config()
+    original_count = config.num_nextn_predict_layers
     # Reverse the key order so the test also checks that it is preserved.
     source = dict(reversed(list(config.to_dict().items())))
     config_path = tmp_path / "config.json"
@@ -72,7 +78,7 @@ def test_disabled_mtp_updates_only_the_mtp_layer_count(tmp_path, make_config, mt
         section = expected
         for parent in parents:
             section = section[parent]
-        assert section[key] == 2
+        assert section[key] == original_count
         section[key] = 0
     assert json.dumps(json.loads(config_path.read_text())) == json.dumps(expected)
 

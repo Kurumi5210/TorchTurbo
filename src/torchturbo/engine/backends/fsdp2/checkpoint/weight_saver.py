@@ -27,14 +27,29 @@ logger = get_logger(__name__)
 
 # Serialized locations of the MTP layer count. Composite configs nest it under
 # their language config (llm_config is an alias of text_config), and Qwen3.5
-# configs name it mtp_num_hidden_layers.
+# configs name it mtp_num_hidden_layers. Flash-Next also stores the count in
+# the predictor's own mtp config.
 _MTP_LAYER_COUNT_PATHS = (
     ("num_nextn_predict_layers",),
     ("mtp_num_hidden_layers",),
+    ("mtp", "num_hidden_layers"),
     ("text_config", "num_nextn_predict_layers"),
     ("text_config", "mtp_num_hidden_layers"),
+    ("text_config", "mtp", "num_hidden_layers"),
     ("llm_config", "num_nextn_predict_layers"),
 )
+
+# Flash-Next accepts these properties on load but serializes their backing
+# field in to_dict(). Other model families can give the same names independent values.
+_MTP_RUNTIME_ALIASES = {
+    "qwen4_exp": {
+        ("num_nextn_predict_layers",): ("text_config", "mtp_num_hidden_layers"),
+        ("text_config", "num_nextn_predict_layers"): ("text_config", "mtp_num_hidden_layers"),
+    },
+    "qwen4_exp_text": {
+        ("num_nextn_predict_layers",): ("mtp_num_hidden_layers",),
+    },
+}
 
 
 def _sync_mtp_layer_count(config_path: Path, runtime_config: dict[str, Any]) -> None:
@@ -48,22 +63,30 @@ def _sync_mtp_layer_count(config_path: Path, runtime_config: dict[str, Any]) -> 
     Args:
         config_path: ``config.json`` copied from the source model.
         runtime_config: ``to_dict()`` of the model config used for training.
-            It serializes the MTP layer count at the same locations as the
-            source file.
     """
+    def section(config: dict[str, Any], parents: list[str]) -> dict[str, Any]:
+        for parent in parents:
+            child = config.get(parent)
+            if not isinstance(child, dict):
+                return {}
+            config = child
+        return config
+
     with open(config_path) as config_file:
         data = json.load(config_file)
     changed = False
-    for *parents, key in _MTP_LAYER_COUNT_PATHS:
-        source_section = data
-        runtime_section = runtime_config
-        for parent in parents:
-            source_section = source_section.get(parent, {})
-            runtime_section = runtime_section.get(parent, {})
-        if key not in source_section:
-            continue
-        if source_section[key] != runtime_section[key]:
-            source_section[key] = runtime_section[key]
+    aliases = _MTP_RUNTIME_ALIASES.get(runtime_config.get("model_type"), {})
+    for path in _MTP_LAYER_COUNT_PATHS:
+        *parents, key = path
+        source_section = section(data, parents)
+        *runtime_parents, runtime_key = aliases.get(path, path)
+        runtime_section = section(runtime_config, runtime_parents)
+        if (
+            key in source_section
+            and runtime_key in runtime_section
+            and source_section[key] != runtime_section[runtime_key]
+        ):
+            source_section[key] = runtime_section[runtime_key]
             changed = True
     if changed:
         save_json(data, str(config_path))

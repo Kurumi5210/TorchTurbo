@@ -409,6 +409,13 @@ from `ParameterGroup.LANGUAGE_MODEL`. For example,
 `FreezePolicy.from_list(["mtp"])` freezes the predictor. With `detach_heads`
 enabled, FSDP2 clips draft and main gradients independently at the configured norm limit.
 
+For Qwen3.8-Flash-Next (`turbo_qwen4_exp`), `--tt_enable_mtp true` loads the
+checkpoint's single prediction layer. It uses the backbone's final residual
+streams and the next token's text or visual embedding to predict the token two
+positions ahead. FSDP2 adds this layer's cross-entropy to the main loss with
+weight `--tt_mtp_loss_scaling_factor` (default `0.1`). Ordinary and chunked
+cross-entropy both support `--tt_mtp_detach_heads true`.
+
 DeepSeek-V4 MTP and DSpark jointly train the backbone and draft modules, including
 the shared embedding and output head. DSpark stops gradients through its reference
 distributions while allowing gradients through the backbone context features.

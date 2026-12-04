@@ -351,6 +351,11 @@ FSDP2 会在计算训练损失时向 `model.forward()` 传入 `mtp_detach_heads=
 例如，`FreezePolicy.from_list(["mtp"])` 可以单独冻结预测器。开启 `detach_heads` 和梯度裁剪时，
 FSDP2 将预测器参数与主模型参数分别按同一阈值裁剪。
 
+Qwen3.8-Flash-Next（`turbo_qwen4_exp`）可通过 `--tt_enable_mtp true` 加载检查点中的一个预测层。
+它使用主干最后一层的残差流和下一位置的文本或视觉嵌入，预测后面第二个 token。
+FSDP2 按 `--tt_mtp_loss_scaling_factor`（默认 `0.1`）将该层的交叉熵加到主损失上。
+普通和分块交叉熵均支持 `--tt_mtp_detach_heads true`。
+
 DeepSeek-V4 MTP 和 DSpark 联合训练主干与 draft 模块，包括共享 embedding 和输出 head。
 DSpark 的参考分布保持停止梯度，主干上下文特征允许梯度回传。
 DeepSeek-V4 的 MTP 和 DSpark 均暂不支持 `mtp.detach_heads`。

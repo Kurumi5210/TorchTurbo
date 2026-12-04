@@ -71,6 +71,8 @@ class Qwen4ExpTextConfig(PreTrainedConfig):
         Number of consecutive token keys averaged into one QSA index block.
     output_gate_type (`str`, *optional*):
         Activation used by the output gate of linear attention. If unset, `hidden_act` is used.
+    mtp_num_hidden_layers (`int`, *optional*):
+        Number of MTP layers. Defaults to the depth in `mtp`, or zero for a backbone-only checkpoint.
     """
 
     model_type = "qwen4_exp_text"
@@ -132,8 +134,13 @@ class Qwen4ExpTextConfig(PreTrainedConfig):
     indexer_compress_ratio: int | None = None
     norm_topk_prob: bool = True
     output_gate_type: str | None = None
+    mtp: dict | None = None
+    mtp_num_hidden_layers: int | None = None
+    mtp_use_dedicated_embeddings: bool = False
 
     def __post_init__(self, **kwargs):
+        if self.mtp_num_hidden_layers is None:
+            self.mtp_num_hidden_layers = (self.mtp or {}).get("num_hidden_layers", 0)
         self.ple_layer_ids = [] if self.ple_layer_ids is None else sorted(set(self.ple_layer_ids))
         self.ple_embed_dim = self.hidden_size if self.ple_embed_dim is None else self.ple_embed_dim
 
@@ -149,6 +156,16 @@ class Qwen4ExpTextConfig(PreTrainedConfig):
             ]
 
         super().__post_init__(**kwargs)
+
+    @property
+    def num_nextn_predict_layers(self) -> int:
+        return self.mtp_num_hidden_layers
+
+    @num_nextn_predict_layers.setter
+    def num_nextn_predict_layers(self, value: int) -> None:
+        self.mtp_num_hidden_layers = value
+        if self.mtp is not None:
+            self.mtp = {**self.mtp, "num_hidden_layers": value}
 
     def validate_architecture(self):
         """Part of `@strict`-powered validation. Validates Qwen4-Exp architecture invariants."""
@@ -305,6 +322,14 @@ class Qwen4ExpConfig(PreTrainedConfig):
             self.text_config = self.sub_configs["text_config"]()
 
         super().__post_init__(**kwargs)
+
+    @property
+    def num_nextn_predict_layers(self) -> int:
+        return self.text_config.num_nextn_predict_layers
+
+    @num_nextn_predict_layers.setter
+    def num_nextn_predict_layers(self, value: int) -> None:
+        self.text_config.num_nextn_predict_layers = value
 
 
 __all__ = ["Qwen4ExpConfig", "Qwen4ExpTextConfig", "Qwen4ExpVisionConfig"]

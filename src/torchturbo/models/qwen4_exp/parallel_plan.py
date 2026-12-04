@@ -65,6 +65,16 @@ def get_parallel_plan() -> FSDPParallelPlan:
                 replace_module=_replace_qwen4_moe,
                 module_kwargs={"moe_submodules": moe_submodules},
             ),
+            # Keep draft projections and the draft mixer out of the backbone's gradient reduction.
+            "mtp": FSDPPlanSpec(standalone_world_shard=True),
+            "mtp.layers.*": FSDPPlanSpec(activation_checkpoint=True),
+            "mtp.layers.*.mlp.experts": FSDPPlanSpec(
+                placement=FSDPPlacementSpec(Shard(0), "edp")
+            ),
+            "mtp.layers.*.mlp": FSDPPlanSpec(
+                replace_module=_replace_qwen4_moe,
+                module_kwargs={"moe_submodules": moe_submodules},
+            ),
             "model.visual": FSDPPlanSpec(standalone_world_shard=True),
             "model.language_model.embed_tokens": FSDPPlanSpec(standalone_world_shard=True),
             "lm_head": FSDPPlanSpec(standalone_world_shard=True),

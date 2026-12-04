@@ -53,3 +53,24 @@ def test_indexer_scoring_uses_all_visible_compressed_blocks() -> None:
     pooling = (16 // 4) * 4 * 16
 
     assert recipe._indexer_flops_for_seg(16) == projection + scores + pooling
+
+
+def test_mtp_flops_include_shared_per_stream_projection_and_single_logits():
+    config = _small_config()
+    profile = ComputeProfile(batch_size=1, seq_length=16)
+    baseline = Qwen4ExpFlops(config, profile).components()
+    config.num_nextn_predict_layers = 1
+    components = Qwen4ExpFlops(config, profile).components()
+    assert [c for c in components if not c.name.startswith("mtp")] == baseline
+    [draft] = [c for c in components if c.name.startswith("mtp")]
+
+    def cost(prefix):
+        return next(c.fwd_flops for c in baseline if c.name.startswith(prefix))
+
+    # This fixture has one full-attention layer and four MoE layers.
+    per_layer = cost("attention/full") + cost("qsa/indexer") + cost("ffn/moe") // 4
+    rows, hidden, streams, rank = 16, 64, 4, 16
+    fusion = 2 * rows * hidden * hidden * (1 + streams)
+    mixer = 4 * rows * (streams * hidden) * rank
+    injection = 2 * rows * (streams * hidden) * streams
+    assert draft.fwd_flops == per_layer + fusion + 3 * mixer + 2 * injection + cost("logits")

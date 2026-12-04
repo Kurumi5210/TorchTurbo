@@ -27,10 +27,34 @@ class _CheckpointProbe(nn.Module):
         return (hidden_states * self.scale).sin()
 
 
+def test_materialization_rebuilds_mtp_rotary_with_its_own_theta(monkeypatch):
+    config = _small_config()
+    config.text_config.ple_layer_ids = []
+    config.num_nextn_predict_layers = 1
+    config.text_config.mtp = {"rope_theta": 4321.0}
+    with torch.device("meta"):
+        model = TurboQwen4ExpForConditionalGeneration(config)
+    model.to_empty(device="cpu")
+    monkeypatch.setattr("torchturbo.models.qwen4_exp.model.get_device_runtime",
+                        lambda: SimpleNamespace(device=torch.device("cpu")))
+    model.on_materialized()
+    rotary = model.mtp.rotary_emb
+    assert rotary.config.rope_parameters["rope_theta"] == 4321.0
+    expected, _ = rotary.compute_default_rope_parameters(rotary.config, torch.device("cpu"))
+    torch.testing.assert_close(rotary.inv_freq, expected)
+    torch.testing.assert_close(rotary.original_inv_freq, expected)
+    assert not torch.equal(rotary.inv_freq, model.model.language_model.rotary_emb.inv_freq)
+
+
 @pytest.mark.parametrize("enabled", [False, True])
-def test_default_plan_recomputes_only_decoder_blocks(enabled):
-    model = TurboQwen4ExpForConditionalGeneration(_small_config()).train()
+@pytest.mark.parametrize("mtp", [False, True])
+def test_default_plan_recomputes_only_decoder_blocks(enabled, mtp):
+    config = _small_config()
+    config.num_nextn_predict_layers = int(mtp)
+    model = TurboQwen4ExpForConditionalGeneration(config).train()
     decoder_blocks = list(model.model.language_model.layers)
+    if mtp:
+        decoder_blocks.extend(model.mtp.layers)
     vision_blocks = list(model.model.visual.blocks)
     blocks = decoder_blocks + vision_blocks
     for block in blocks:
@@ -49,6 +73,12 @@ def test_default_plan_recomputes_only_decoder_blocks(enabled):
         if spec.activation_checkpoint
     }
     assert targets == set(decoder_blocks)
+    if mtp:
+        assert plan.modules["mtp"].standalone_world_shard
+        backbone = "model.language_model.layers.0.mlp"
+        draft = "mtp.layers.0.mlp"
+        assert plan.modules[draft].replace_module is plan.modules[backbone].replace_module
+        assert plan.modules[draft + ".experts"].placement == plan.modules[backbone + ".experts"].placement
     backend = object.__new__(FSDP2Backend)
     backend.config = SimpleNamespace(
         activation_checkpointing=ActivationCheckpointingConfig(enabled=enabled)

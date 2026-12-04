@@ -161,7 +161,10 @@ class TurboQwen4ExpForConditionalGeneration(
         for module in self.modules():
             if isinstance(module, Qwen4ExpTextRMSNorm) and module.group_size is not None:
                 module._norm = MethodType(_group_rms_norm, module)
-        for layer in self.model.language_model.layers:
+        layers = list(self.model.language_model.layers)
+        if self.mtp is not None:
+            layers.extend(self.mtp.layers)
+        for layer in layers:
             if layer.layer_type == "full_attention":
                 layer.self_attn.forward = MethodType(qsa_forward, layer.self_attn)
             if layer.ple is not None:
@@ -226,17 +229,16 @@ class TurboQwen4ExpForConditionalGeneration(
         """Rebuild nonpersistent RoPE buffers after loading."""
         device = get_device_runtime().device
 
-        text_rotary = self.model.language_model.rotary_emb
-        rope_init_fn = text_rotary.compute_default_rope_parameters
-        if text_rotary.rope_type != "default":
-            rope_init_fn = ROPE_INIT_FUNCTIONS[text_rotary.rope_type]
-        inv_freq, text_rotary.attention_scaling = rope_init_fn(
-            text_rotary.config, device
-        )
-        text_rotary.register_buffer("inv_freq", inv_freq, persistent=False)
-        text_rotary.register_buffer(
-            "original_inv_freq", inv_freq.clone(), persistent=False
-        )
+        text_rotaries = [self.model.language_model.rotary_emb]
+        if self.mtp is not None:
+            text_rotaries.append(self.mtp.rotary_emb)
+        for text_rotary in text_rotaries:
+            rope_init_fn = text_rotary.compute_default_rope_parameters
+            if text_rotary.rope_type != "default":
+                rope_init_fn = ROPE_INIT_FUNCTIONS[text_rotary.rope_type]
+            inv_freq, text_rotary.attention_scaling = rope_init_fn(text_rotary.config, device)
+            text_rotary.register_buffer("inv_freq", inv_freq, persistent=False)
+            text_rotary.register_buffer("original_inv_freq", inv_freq.clone(), persistent=False)
 
         vision_rotary = self.model.visual.rotary_pos_emb
         vision_inv_freq, vision_rotary.attention_scaling = (
@@ -262,7 +264,11 @@ class TurboQwen4ExpForConditionalGeneration(
             sp_group, sp_size, sp_rank
         )
 
-        for layer in language_model.layers:
+        layers = list(language_model.layers)
+        if self.mtp is not None:
+            self.mtp.set_sequence_parallel(sp_size, sp_rank)
+            layers.extend(self.mtp.layers)
+        for layer in layers:
             if layer.layer_type == "linear_attention":
                 linear_attention = layer.linear_attn
                 linear_attention.forward = MethodType(gdn_forward, linear_attention)

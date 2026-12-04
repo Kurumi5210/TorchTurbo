@@ -1,0 +1,85 @@
+tests/models/qwen3_5/test_vision_balance_swift.py
+  s_328975f998e5c5::t_894860f00e180e 99-111
+src/torchturbo/models/qwen3_5/swift_template.py
+  s_328975f998e5c5::t_a26e928c47aaf7 17
+README.md
+  s_328975f998e5c5::t_4806a62e7c4c4e 381,388-411,415
+README_zh.md
+  s_328975f998e5c5::t_f00cba102b69d1 331,338-353,356
+scripts/runs/config_example.yaml
+  s_328975f998e5c5::t_75eec42f87143b 127-128
+src/torchturbo/engine/args.py
+  s_960ebd89cbf121::t_fdd417c9c0f600 121-124,188,461-469,867
+src/torchturbo/engine/backends/fsdp2/backend.py
+  s_328975f998e5c5::t_3ccf54211ea8ec 4,52,136,591-597,1104,1106,1108-1145,1672-1692,1818-1826,1831,1847,2020,2042-2064
+src/torchturbo/engine/config.py
+  s_328975f998e5c5::t_2413eaaa2e8cf9 56,381,398-401,878,949-950,1306-1307,1315
+src/torchturbo/models/bailing_hybrid/model.py
+  s_328975f998e5c5::t_88585caaa85da4 1-3,8,18,32-49
+src/torchturbo/models/bailing_hybrid/modeling_bailing_moe_v3.py
+  s_328975f998e5c5::t_9d18e05b05db8d 1358,1512,1515-1516,1635,1677,1696-1697
+src/torchturbo/models/bailing_moe_v3_vl/model.py
+  s_328975f998e5c5::t_92376f91407948 97-104,108-109
+src/torchturbo/models/bailing_moe_v3_vl/modeling_bailing_moe_v3_vl.py
+  s_328975f998e5c5::t_12071052e395c1 2132,2251,2256-2257,2815,2830
+src/torchturbo/models/base.py
+  s_328975f998e5c5::t_5c44478f98c26a 216,219-231
+src/torchturbo/models/deepseek_v4/mtp.py
+  s_328975f998e5c5::t_98caeced358251 541,564-565
+src/torchturbo/models/qwen3_5/modeling_qwen3_5.py
+  s_328975f998e5c5::t_a49cfd81043756 979,984,987-988,1981,2077
+src/torchturbo/models/qwen3_5_moe/modeling_qwen3_5_moe.py
+  s_328975f998e5c5::t_4df836775efb3a 1519,1524,1527-1528,2301,2394
+src/torchturbo/models/qwen3_5_moe_text/modeling_qwen3_5_moe_text.py
+  s_328975f998e5c5::t_ffb5ddf2d3fd90 48,95
+tests/engine/backends/fsdp2/test_backend_plan.py
+  s_328975f998e5c5::t_3ae69616f2fccc 21,64,215-252
+tests/engine/backends/fsdp2/test_chunked_loss.py
+  s_960ebd89cbf121::t_699f6058edfd49 17,35
+tests/engine/backends/fsdp2/test_mtp_grad_distributed.py
+  s_328975f998e5c5::t_7d780b548a67eb 1-94
+tests/engine/backends/fsdp2/test_mtp_loss.py
+  s_328975f998e5c5::t_5b03d7f054aef0 1-256
+tests/engine/test_args.py
+  s_960ebd89cbf121::t_d14d2af8f080fe 232-233,236-237
+tests/engine/test_config.py
+  s_328975f998e5c5::t_46f06e8c653c6f 519-520,652,660,672,679-680
+tests/engine/test_engine_config_loading.py
+  s_960ebd89cbf121::t_fc2457fffbb2be 602,828-833,835-837,840
+tests/engine/test_freeze.py
+  s_328975f998e5c5::t_454583e3cbf98b 10-11,60-88
+tests/engine/test_packed_inputs.py
+  s_328975f998e5c5::t_656ef949e4e7cb 118,157
+tests/engine/test_qk_clip_distributed.py
+  s_960ebd89cbf121::t_fc83bf6b516860 447,488
+tests/models/bailing_moe_v3_vl/test_model.py
+  s_328975f998e5c5::t_61ad5d51bd0122 4,663-713,759-765,767-782
+tests/models/deepseek_v4/test_mtp.py
+  s_328975f998e5c5::t_4bd3c79d2f91ab 14,56-71,289-298
+tests/models/qwen3_5/test_mtp.py
+  s_328975f998e5c5::t_df25a2234056f0 15,83,88,108-109,112,115-117,155-156,168-173,184,188-195
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5eaee9438f11051a701f5349443f80243bf0ff9e",
+  "prompts": {},
+  "sessions": {
+    "s_328975f998e5c5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23637-cf16-71f1-89f5-1c7e28053984",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    },
+    "s_960ebd89cbf121": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2313d-21e9-7ca2-8c02-7f9dc765e557",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  }
+}

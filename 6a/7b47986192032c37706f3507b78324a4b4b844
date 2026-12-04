@@ -1,0 +1,42 @@
+tests/models/qwen4_exp/test_mtp.py
+  s_328975f998e5c5::t_e79edace0bbbe4 49
+  s_328975f998e5c5::t_0ec13975ce7cab 50-52,55
+  s_328975f998e5c5::t_0f4822f8be0dde 1-27,29-44,46-47,53,57,59-60,63-69,81,83-100
+  s_328975f998e5c5::t_079470eac80cd2 54,56,62
+  s_328975f998e5c5::t_51ccf6bd06d6fb 28,45,48,58,61,70-80,82
+src/torchturbo/models/qwen4_exp/configuration_qwen4_exp.py
+  s_328975f998e5c5::t_95fc5e722fd89f 135-136,311-318
+  s_328975f998e5c5::t_e5f59bd32d0beb 319
+  s_328975f998e5c5::t_21e54c83ce00a4 320
+tests/engine/backends/fsdp2/test_weight_saver.py
+  s_328975f998e5c5::t_b9551420e9e3ec 27,51-54,63
+  s_328975f998e5c5::t_9404dbcab87a47 67,81
+src/torchturbo/models/qwen4_exp/parallel_plan.py
+  s_328975f998e5c5::t_3dce2282e2231e 71-78
+src/torchturbo/models/qwen4_exp/mfu.py
+  s_328975f998e5c5::t_ae7545b5df4a47 86,96-111,144
+src/torchturbo/models/qwen4_exp/modeling_qwen4_exp.py
+  s_328975f998e5c5::t_eb8b8188caaa85 24,66-67,1352-1385,1390-1391,1394-1395,1398-1409,1420,1545,1554,2362,2454,2469,2573,2611-2614
+  s_328975f998e5c5::t_a93d411ad89d36 1386-1389,1392-1393,1396-1397,1454,1546-1548,2433
+src/torchturbo/models/qwen4_exp/model.py
+  s_328975f998e5c5::t_ae7545b5df4a47 164-167,268-269,271-272
+  s_328975f998e5c5::t_0ec13975ce7cab 270
+src/torchturbo/engine/backends/fsdp2/checkpoint/weight_saver.py
+  s_328975f998e5c5::t_95fc5e722fd89f 57-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6a7b47986192032c37706f3507b78324a4b4b844",
+  "prompts": {},
+  "sessions": {
+    "s_328975f998e5c5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23637-cf16-71f1-89f5-1c7e28053984",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  }
+}

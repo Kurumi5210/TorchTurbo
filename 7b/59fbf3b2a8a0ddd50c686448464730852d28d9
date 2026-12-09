@@ -1,0 +1,32 @@
+src/torchturbo/models/qwen4_exp/modeling_qwen4_exp.py
+  s_328975f998e5c5::t_7ef3adefea4ac9 24,26,67-68,1363-1364,1398,1490,1492,2300,2371,2378,2382-2462,2474,2489,2580,2594,2604-2612,2641
+tests/models/qwen4_exp/test_mtp.py
+  s_328975f998e5c5::t_60c081b3eb2ae0 46-68
+  s_328975f998e5c5::t_4c2f4237ecd859 1-45,69-141
+src/torchturbo/models/qwen4_exp/configuration_qwen4_exp.py
+  s_328975f998e5c5::t_2edcf9129da628 135-136,311-320
+src/torchturbo/models/qwen4_exp/parallel_plan.py
+  s_328975f998e5c5::t_fffa3a9828997d 71-78
+src/torchturbo/models/qwen4_exp/mfu.py
+  s_328975f998e5c5::t_ed9e3b6d9a98db 86,96-111,144
+src/torchturbo/models/qwen4_exp/model.py
+  s_328975f998e5c5::t_8f0643a589960f 275-284
+  s_328975f998e5c5::t_24389a9a6e73af 19-22
+  s_328975f998e5c5::t_030b620e714eb9 169-172,273-274,285-286
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7b59fbf3b2a8a0ddd50c686448464730852d28d9",
+  "prompts": {},
+  "sessions": {
+    "s_328975f998e5c5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23637-cf16-71f1-89f5-1c7e28053984",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  }
+}

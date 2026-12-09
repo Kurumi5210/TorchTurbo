@@ -1,0 +1,49 @@
+tests/models/deepseek_v4/test_chunked_loss_contract.py
+  s_328975f998e5c5::t_138ad3279ce3ee 15,86,91-92
+src/torchturbo/models/deepseek_v4/modeling_deepseek_v4.py
+  s_328975f998e5c5::t_138ad3279ce3ee 1089-1100,1102-1104,1114,1121,1123-1125,1127-1128
+  s_328975f998e5c5::t_0a86fa40463f07 1117-1120
+  s_328975f998e5c5::t_5c4641f0770f5f 1122
+src/torchturbo/models/deepseek_v4/mtp.py
+  s_328975f998e5c5::t_5c4641f0770f5f 349-360
+  s_328975f998e5c5::t_138ad3279ce3ee 25,84,340,342-343,673,681,805,807-808
+  s_328975f998e5c5::t_23cd8c27dc6e25 789,802,806
+  s_328975f998e5c5::t_2d6fd286e00e3f 809-810
+  s_328975f998e5c5::t_8d01884a7c872e 361-362
+src/torchturbo/models/deepseek_v4/model.py
+  s_328975f998e5c5::t_138ad3279ce3ee 143-144
+tests/models/deepseek_v4/test_mtp.py
+  s_328975f998e5c5::t_6f32c651f9ef76 509,511-513,515,532
+  s_328975f998e5c5::t_d483e4248c2e20 16,28,507-508,510,514,516-531,534-541,551-553
+  s_328975f998e5c5::t_1a4807db880c1c 6,143,150-151,158,162,533,544-545,547-550
+  s_328975f998e5c5::t_34ff571a54e0ee 15
+  s_328975f998e5c5::t_1fa347b8426de7 542-543,546
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "35f2e64217f5dd19d5fe529f16ad33664854d447",
+  "prompts": {},
+  "sessions": {
+    "s_328975f998e5c5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23637-cf16-71f1-89f5-1c7e28053984",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_0a86fa40463f07": 52,
+    "t_138ad3279ce3ee": 52,
+    "t_1a4807db880c1c": 17,
+    "t_1fa347b8426de7": 17,
+    "t_23cd8c27dc6e25": 52,
+    "t_2d6fd286e00e3f": 52,
+    "t_34ff571a54e0ee": 17,
+    "t_5c4641f0770f5f": 52,
+    "t_6f32c651f9ef76": 17,
+    "t_d483e4248c2e20": 17
+  }
+}

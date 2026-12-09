@@ -28,5 +28,9 @@ src/torchturbo/models/qwen4_exp/modeling_qwen4_exp.py
       },
       "human_author": "chenxiao <Jaychou1620@Gmail.com>"
     }
+  },
+  "trace_turns": {
+    "t_75712bf8220dcc": 3,
+    "t_e2c5d3437fde11": 3
   }
 }

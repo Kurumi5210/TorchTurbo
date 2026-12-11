@@ -21,6 +21,13 @@ src/torchturbo/models/qwen4_exp/modeling_qwen4_exp.py
     }
   },
   "trace_turns": {
-    "t_370e15f6e4aff7": 2
+    "t_370e15f6e4aff7": 2,
+    "t_4056ff17aa63d6": 4,
+    "t_5a3c54949ad42e": 4,
+    "t_67632638cb6dba": 7,
+    "t_7763fcc9c9245e": 4,
+    "t_c64d2e54d101e6": 4,
+    "t_ef2c885616d3f7": 8,
+    "t_f7f9a752229b8f": 4
   }
 }

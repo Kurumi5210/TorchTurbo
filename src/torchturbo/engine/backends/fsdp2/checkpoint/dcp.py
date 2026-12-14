@@ -44,6 +44,7 @@ from torchturbo.models.modules.cpu_resident import (
 )
 
 from ....checkpoint.distributed import collective_check
+from ..optimizers.adamw import AdamWSwap
 
 logger = get_logger(__name__)
 
@@ -52,6 +53,7 @@ logger = get_logger(__name__)
 _MODEL_KEY = "model"
 _OPTIMIZER_KEY = "optimizer"
 _CPU_SHARD_SIZES_KEY = "cpu_shard_sizes"
+_ADAMW_WORKSPACE_KEY = "adamw_workspace"
 
 
 class DcpCheckpoint:
@@ -367,6 +369,13 @@ class DcpCheckpoint:
             return tuple(optimizer)
         return optimizer
 
+    @staticmethod
+    def _swap_optimizers(
+        optimizers: torch.optim.Optimizer | tuple[torch.optim.Optimizer, ...],
+    ) -> tuple[AdamWSwap, ...]:
+        children = optimizers if isinstance(optimizers, tuple) else (optimizers,)
+        return tuple(opt for opt in children if isinstance(opt, AdamWSwap))
+
     def save_optimizer(
         self,
         optimizer: torch.optim.Optimizer,
@@ -380,8 +389,16 @@ class DcpCheckpoint:
         stamped = self._stamp_optim_state(
             optim_state, self._ep_partitioned_fqns(model)
         )
+        state = {_OPTIMIZER_KEY: stamped}
+        # PyTorch's optimizer state helper keeps only state and param_groups.
+        # Save the replicated timing tables as one optional DCP byte entry.
+        calibrations = tuple(
+            opt.workspace_calibration_state_dict() for opt in self._swap_optimizers(optimizers)
+        )
+        if any(calibrations):
+            state[_ADAMW_WORKSPACE_KEY] = calibrations
         start = time.perf_counter()
-        dcp.save({_OPTIMIZER_KEY: stamped}, checkpoint_id=dcp_dir)
+        dcp.save(state, checkpoint_id=dcp_dir)
         logger.info_rank0(
             "[save] optimizer state saved to %s in %.2fs",
             dcp_dir, time.perf_counter() - start,
@@ -428,7 +445,11 @@ class DcpCheckpoint:
             fqn: state for fqn, state in stamped["state"].items() if fqn in saved_fqns
         }
         start = time.perf_counter()
-        dcp.load({_OPTIMIZER_KEY: stamped}, checkpoint_id=dcp_dir)
+        state = {_OPTIMIZER_KEY: stamped}
+        swap_optimizers = self._swap_optimizers(optimizers)
+        if swap_optimizers and _ADAMW_WORKSPACE_KEY in metadata.state_dict_metadata:
+            state[_ADAMW_WORKSPACE_KEY] = ()
+        dcp.load(state, checkpoint_id=dcp_dir)
         # Unused parameters legitimately have no state. The native setter
         # replaces the optimizer state, removing any initialized placeholders.
         set_optimizer_state_dict(
@@ -437,6 +458,10 @@ class DcpCheckpoint:
             self._strip_optim_state(stamped),
             options=StateDictOptions(full_state_dict=False, strict=False),
         )
+        calibrations = state.get(_ADAMW_WORKSPACE_KEY, ())
+        if len(calibrations) == len(swap_optimizers):
+            for opt, calibration in zip(swap_optimizers, calibrations):
+                opt.load_workspace_calibration_state_dict(calibration)
         logger.info_rank0(
             "[load] optimizer state loaded from %s in %.2fs",
             dcp_dir, time.perf_counter() - start,

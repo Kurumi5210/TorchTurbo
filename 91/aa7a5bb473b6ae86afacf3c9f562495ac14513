@@ -1,0 +1,50 @@
+src/torchturbo/engine/backends/fsdp2/optimizers/adamw.py
+  s_4c7c89188be25f::t_780602bde1c7bf 142-147,149,159,235-236,241-243,249-250,252-259,270-271,408-410,419-421,426,428,481,500,504-505,511-524,529-533,541-548,550,559-563,582-584,590,595,625-626,640,670,717,749
+  s_4c7c89188be25f::t_210afb7110f1eb 9,757-758,952-955,1055-1056,1062-1063,1066-1069
+tests/engine/backends/fsdp2/test_adamw_swap_checkpoint.py
+  s_4c7c89188be25f::t_780602bde1c7bf 277
+  s_4c7c89188be25f::t_ed28a3205bc9d4 84-85,96,106-107,110,126,174,239,246,259,264,271-272
+tests/engine/backends/fsdp2/test_adamw_workspace_distributed.py
+  s_4c7c89188be25f::t_ed28a3205bc9d4 138,211-213,231,332-333,432,484
+  s_4c7c89188be25f::t_780602bde1c7bf 77-79
+  s_4c7c89188be25f::t_052174d32ceeba 80
+tests/engine/backends/fsdp2/test_adamw_pipeline.py
+  s_4c7c89188be25f::t_780602bde1c7bf 448-450
+  s_4c7c89188be25f::t_fa44b0cb08234a 181,185,227,248,255,264,272,278-279,305,325-326,331,336,372,403,420,474,476,528-530,536,540,571
+tests/engine/backends/fsdp2/test_optimizer_memory.py
+  s_4c7c89188be25f::t_780602bde1c7bf 13,19-22,315-317
+  s_4c7c89188be25f::t_ed28a3205bc9d4 298,304-305,309,313-314
+tests/engine/backends/fsdp2/test_adamw_workspace.py
+  s_4c7c89188be25f::t_780602bde1c7bf 349-351
+  s_4c7c89188be25f::t_ed28a3205bc9d4 182-186,197,219,255,291,296,363,396,399-400,410,489,524,537-540,556,563,676,726,747,759,764,772,780,798,891,1072,1094,1141,1150,1329,1360,1378,1382,1384,1403-1405,1421
+README_zh.md
+  s_4c7c89188be25f::t_30b2b6bb1d0ecb 157-158,161-162,181
+README.md
+  s_4c7c89188be25f::t_780602bde1c7bf 202-204
+  s_4c7c89188be25f::t_30b2b6bb1d0ecb 200-201,207-210,241-242
+src/torchturbo/engine/backends/fsdp2/optimizers/adamw_workspace.py
+  s_4c7c89188be25f::t_4efc64c158ba0f 90,98,111,121,141,197,310,390,421
+tests/engine/backends/fsdp2/test_cpu_offload_optimizer.py
+  s_4c7c89188be25f::t_433e50fad7b0a7 126,132,170,229,261,263-264,287,302
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "91aa7a5bb473b6ae86afacf3c9f562495ac14513",
+  "prompts": {},
+  "sessions": {
+    "s_4c7c89188be25f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273e8-db08-7f11-bfca-caaee1c0b9f3",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_30b2b6bb1d0ecb": 2,
+    "t_780602bde1c7bf": 2,
+    "t_ed28a3205bc9d4": 2
+  }
+}

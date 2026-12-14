@@ -1,0 +1,28 @@
+src/torchturbo/models/qwen4_exp/modeling_qwen4_exp.py
+  s_32670eb476da4b::t_a73ff091422474 2482-2484,2612-2614
+tests/models/qwen4_exp/test_mtp.py
+  s_32670eb476da4b::t_a73ff091422474 11,62,75,78-79,99
+  s_32670eb476da4b::t_dbde933548e3d7 58-61
+src/torchturbo/models/qwen4_exp/model.py
+  s_32670eb476da4b::t_a73ff091422474 60-123,343
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8be4016e58d6564edbd56de9c6e3091e807c38d8",
+  "prompts": {},
+  "sessions": {
+    "s_32670eb476da4b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a264a3-849a-7ff1-b2c7-64480b9b9f23",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_a73ff091422474": 13,
+    "t_dbde933548e3d7": 13
+  }
+}

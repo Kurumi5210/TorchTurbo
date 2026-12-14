@@ -1,0 +1,23 @@
+src/torchturbo/engine/backends/fsdp2/activation_checkpointing.py
+  s_960ebd89cbf121::t_a6ff77829364bc 7,52-57,70-71
+src/torchturbo/engine/backends/fsdp2/backend.py
+  s_960ebd89cbf121::t_a6ff77829364bc 877,889,919-921,930,942
+tests/models/deepseek_v4/test_mtp.py
+  s_960ebd89cbf121::t_187d44093e38c8 6,13,16-17,29,511-544
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3ca4e50b708108535fb5180a340bccd7ec764078",
+  "prompts": {},
+  "sessions": {
+    "s_960ebd89cbf121": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2313d-21e9-7ca2-8c02-7f9dc765e557",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  }
+}

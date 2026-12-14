@@ -162,14 +162,6 @@ class OptimizerMemoryController:
         if self.is_suspended:
             _reject_suspended()
 
-    def _refresh_aliases(self) -> None:
-        # AdamWSwap reads step counters through its own map, so rebind it to
-        # the moved tensors. Its state map shares the state dicts themselves.
-        for child in self.children:
-            if isinstance(child, AdamWSwap):
-                for param, state in child.state.items():
-                    child.param_to_step_map[param] = state["step"]
-
     @torch.no_grad()
     def offload(self) -> None:
         """Suspend optimizer use and park device state until restore()."""
@@ -194,7 +186,6 @@ class OptimizerMemoryController:
         for state, key, value in pending:
             state[key] = value
         self._parked = parked
-        self._refresh_aliases()
         # Inference forwards must not feed the next clip. QK statistics and row
         # indices are small, so they stay on the device.
         if self.qk_clip is not None:
@@ -232,7 +223,6 @@ class OptimizerMemoryController:
             raise
         for state, key, value in pending:
             state[key] = value
-        self._refresh_aliases()
         if self.qk_clip is not None:
             self.qk_clip.set_collection(True)
         for guard in self._guards:

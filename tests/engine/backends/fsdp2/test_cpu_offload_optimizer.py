@@ -123,25 +123,16 @@ def test_cpu_offload_adamw_matches_adamw():
 
     for reference_param, offload_param in zip(reference_params, offloaded_params):
         for key in offload.state_keys:
-            cpu_state = offload.param_to_cpu_states_map[offload_param][key]
+            cpu_state = offload.state[offload_param][key]
             torch.testing.assert_close(
                 cpu_state, reference.state[reference_param][key], rtol=0, atol=0
             )
             assert cpu_state.device.type == "cpu"
         torch.testing.assert_close(
-            offload.param_to_step_map[offload_param],
+            offload.state[offload_param]["step"],
             reference.state[reference_param]["step"],
         )
     assert set(offload.state) == set(offloaded_params)
-    for offload_param in offloaded_params:
-        assert (
-            offload.state[offload_param]["step"]
-            is offload.param_to_step_map[offload_param]
-        )
-        assert (
-            offload.state[offload_param]["exp_avg"]
-            is offload.param_to_cpu_states_map[offload_param]["exp_avg"]
-        )
     assert [group["lr"] for group in offload.param_groups] == [
         group["lr"] for group in reference.param_groups
     ]
@@ -176,7 +167,7 @@ def test_host_update_adamw_matches_adamw():
         torch.testing.assert_close(cpu_param, reference_param, rtol=0, atol=0)
         for key in cpu_update.state_keys:
             torch.testing.assert_close(
-                cpu_update.param_to_cpu_states_map[cpu_param][key],
+                cpu_update.state[cpu_param][key],
                 reference.state[reference_param][key],
                 rtol=0,
                 atol=0,
@@ -235,9 +226,7 @@ def test_workspace_capacity_error_reports_the_budget():
     params[0].grad = torch.ones_like(params[0])
 
     with pytest.raises(RuntimeError, match="budget is 0 bytes.*at least 32 bytes") as failure:
-        optimizer._workspace_bounds(
-            bind_parameters([(params[0], {})], optimizer.param_to_cpu_states_map)
-        )
+        optimizer._workspace_bounds(bind_parameters([(params[0], {})], optimizer.state))
     assert "model.layers.3.mlp.up_proj" not in str(failure.value)
 
 
@@ -269,12 +258,10 @@ def test_workspace_splits_large_parameter_and_packs_tail():
     optimizer = _offload_adamw(params, optimizer_memory_fraction=0)
     for param in params:
         param.grad = torch.ones_like(param)
-    bound = bind_parameters(
-        [(param, {}) for param in params], optimizer.param_to_cpu_states_map
-    )
+    bound = bind_parameters([(param, {}) for param in params], optimizer.state)
     chunks = list(iter_chunks(bound, 64))
-    assert [[span.numel for span in chunk] for chunk in chunks] == [[8], [8], [1, 3]]
-    assert [span.start for chunk in chunks for span in chunk] == [0, 8, 16, 0]
+    assert [[span.param.numel() for span in chunk] for chunk in chunks] == [[8], [8], [1, 3]]
+    assert [span.param.storage_offset() for chunk in chunks for span in chunk] == [0, 8, 16, 0]
 
 
 @requires_cpu_fused_adamw
@@ -297,7 +284,7 @@ def test_workspace_adamw_matches_adamw():
             workspace_update.autotune_workspace()
         assert workspace_update._acquire_workspace() is not None
         state_view = workspace_update.workspace.view_like(
-            0, workspace_update.param_to_cpu_states_map[workspace_param]["exp_avg"]
+            0, workspace_update.state[workspace_param]["exp_avg"]
         )
         assert (
             state_view.untyped_storage().data_ptr()
@@ -312,7 +299,7 @@ def test_workspace_adamw_matches_adamw():
     torch.testing.assert_close(workspace_param, reference_param, rtol=0, atol=0)
     for key in workspace_update.state_keys:
         torch.testing.assert_close(
-            workspace_update.param_to_cpu_states_map[workspace_param][key],
+            workspace_update.state[workspace_param][key],
             reference.state[reference_param][key],
             rtol=0,
             atol=0,

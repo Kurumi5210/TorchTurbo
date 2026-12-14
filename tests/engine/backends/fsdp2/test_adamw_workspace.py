@@ -179,9 +179,11 @@ def _assert_unchanged(optimizer, params, saved):
 
 
 def _trial_inputs(optimizer):
-    bound = bind_parameters(
-        optimizer._active_parameters(), optimizer.param_to_cpu_states_map
-    )
+    states = {
+        param: {**state, "step": state["step"] + 1}
+        for param, state in optimizer.state.items()
+    }
+    bound = bind_parameters(optimizer._active_parameters(), states)
     optimizer._acquire_workspace(bound)
     saved = [param.local_param.detach().clone() for param in bound]
     sink = torch.empty(optimizer.workspace.capacity_bytes, dtype=torch.uint8)
@@ -192,9 +194,7 @@ def test_bounds_count_cache_active_demand_and_allow_parameter_splitting():
     runtime = WorkspaceRuntime(free=0, reserved=320, allocated=64)
     optimizer, params = _optimizer((257, 4, 4096), runtime)
     params[-1].grad = None
-    bound = bind_parameters(
-        optimizer._active_parameters(), optimizer.param_to_cpu_states_map
-    )
+    bound = bind_parameters(optimizer._active_parameters(), optimizer.state)
     assert optimizer._workspace_bounds(bound) == (32, 128)
     runtime.free, runtime.reserved = 256, 64
     assert optimizer._workspace_bounds(bound) == (32, 128)
@@ -216,9 +216,7 @@ def test_local_bounds_require_only_one_aligned_moment_pair(
     _distributed(
         monkeypatch, lambda *args, **kwargs: pytest.fail("bounds must remain local")
     )
-    bound = bind_parameters(
-        [(param, optimizer.param_groups[0])], optimizer.param_to_cpu_states_map
-    )
+    bound = bind_parameters([(param, optimizer.param_groups[0])], optimizer.state)
     assert optimizer._workspace_bounds(bound) == (
         32,
         2048,
@@ -254,7 +252,7 @@ def test_empty_rank_participates_in_allocation_and_update_status(monkeypatch):
     optimizer.step()
     assert calls == [1, 1]
     assert optimizer.workspace is None
-    assert all(step.item() == 0 for step in optimizer.param_to_step_map.values())
+    assert all(state["step"].item() == 0 for state in optimizer.state.values())
 
 
 def test_global_empty_step_does_not_benchmark_or_allocate(monkeypatch):
@@ -290,12 +288,12 @@ def test_global_empty_first_step_remains_eligible_for_calibration(
     monkeypatch.setattr(optimizer, "_autotune_workspace", record)
     optimizer.step()
     assert optimizer._tuned_workspace_plan is None
-    assert optimizer.param_to_step_map[params[0]].item() == 0
+    assert optimizer.state[params[0]]["step"].item() == 0
     params[0].grad = torch.ones_like(params[0])
     optimizer.step()
     assert len(calibrations) == 2
     assert optimizer._tuned_workspace_plan.capacity_bytes > 0
-    assert optimizer.param_to_step_map[params[0]].item() == 1
+    assert optimizer.state[params[0]]["step"].item() == 1
 
 
 def test_candidates_probe_aligned_shards_and_both_budget_endpoints():
@@ -348,7 +346,9 @@ def test_single_chunk_slot_is_the_smallest_one_chunk_slot(sizes, dtypes):
     for size, dtype in zip(sizes, dtypes):
         tensor = torch.zeros(size, dtype=dtype)
         bound.append(
-            BoundParameter(tensor, tensor, tensor, {}, tensor.clone(), tensor.clone())
+            BoundParameter(
+                tensor, tensor, tensor, {}, tensor.clone(), tensor.clone(), torch.zeros(())
+            )
         )
     full = single_chunk_slot_bytes(bound)
     assert full % 32 == 0
@@ -360,7 +360,7 @@ def test_nonzero_calibration_releases_pinned_host_cache_once(cpu_adamw):
     optimizer, _ = _optimizer((17, 9))
     optimizer.autotune_workspace()
     assert optimizer.device_runtime.host_cache_clears == 0
-    for state in optimizer.param_to_cpu_states_map.values():
+    for state in optimizer.state.values():
         state["exp_avg"].fill_(0.1)
     optimizer.autotune_workspace()
     assert optimizer.device_runtime.host_cache_clears == 1
@@ -393,8 +393,11 @@ def test_calibration_uses_slowest_rank_time(monkeypatch, cpu_adamw):
     optimizer, _ = _optimizer()
     monkeypatch.setattr(optimizer, "_benchmark_workspace", lambda *_: 1.0)
     timings = []
+    sums = []
 
     def all_reduce(value, op, group):
+        if op is dist.ReduceOp.SUM:
+            sums.append(value)
         if value.dtype is torch.float32:
             assert op is dist.ReduceOp.MAX
             capacity = optimizer.workspace.capacity_bytes
@@ -404,6 +407,7 @@ def test_calibration_uses_slowest_rank_time(monkeypatch, cpu_adamw):
     _distributed(monkeypatch, all_reduce)
     assert optimizer.autotune_workspace() == 128
     assert timings == [size for size in (32, 64, 128) for _ in range(4)]
+    assert len(sums) == 1
 
 
 @pytest.mark.parametrize("at_completion", [False, True], ids=["enqueue", "completion"])
@@ -482,7 +486,7 @@ def test_nonzero_calibration_reuses_snapshot_and_sink_then_releases_views(
     monkeypatch, cpu_adamw
 ):
     optimizer, _ = _optimizer((17, 9))
-    for state in optimizer.param_to_cpu_states_map.values():
+    for state in optimizer.state.values():
         state["exp_avg"].fill_(0.1)
     references, snapshots = [], []
     benchmark, view_like = optimizer._benchmark_workspace, DeviceWorkspace.view_like
@@ -517,7 +521,7 @@ def test_every_trial_restores_verified_zero_or_nonzero_step_zero_state(
 
     optimizer, params = _optimizer((33, 17))
     if dirty_key is not None:
-        optimizer.param_to_cpu_states_map[params[0]][dirty_key].fill_(0.125)
+        optimizer.state[params[0]][dirty_key].fill_(0.125)
     saved = _snapshot(optimizer, params)
     benchmark = optimizer._benchmark_workspace
     trials = []
@@ -530,6 +534,10 @@ def test_every_trial_restores_verified_zero_or_nonzero_step_zero_state(
 
     def inspect_trial(bound, status, saved_params, sink):
         assert (sink is None) == (dirty_key is None)
+        for param in bound:
+            live_step = optimizer.state[param.original]["step"]
+            assert param.step is not live_step
+            torch.testing.assert_close(param.step, live_step + 1)
         _assert_unchanged(optimizer, params, saved)
         result = benchmark(bound, status, saved_params, sink)
         _assert_unchanged(optimizer, params, saved)
@@ -545,16 +553,14 @@ def test_every_trial_restores_verified_zero_or_nonzero_step_zero_state(
     stats = optimizer._workspace_calibration_stats
     assert stats["output_mode"] == ("scratch" if dirty_key else "real_zero_moments")
     assert (stats["output_bytes"] == 0) == (dirty_key is None)
-    assert stats["parameter_restore_seconds"] >= 0
-    assert stats["moment_reset_seconds"] >= 0
-    assert all(value >= 0 for key, value in stats.items() if key.endswith("_seconds"))
+    assert stats["total_seconds"] >= 0
     _assert_unchanged(optimizer, params, saved)
 
 
 def test_zero_check_only_considers_active_moments(monkeypatch, cpu_adamw):
     optimizer, params = _optimizer((33, 17))
     params[1].grad = None
-    optimizer.param_to_cpu_states_map[params[1]]["exp_avg"].fill_(2)
+    optimizer.state[params[1]]["exp_avg"].fill_(2)
     saved = _snapshot(optimizer, params)
     optimizer.autotune_workspace()
     assert optimizer._workspace_calibration_stats["output_mode"] == "real_zero_moments"
@@ -667,7 +673,7 @@ def test_tuned_plan_exceeding_live_budget_falls_back_to_measured_plan(
     # single slot wins; the 128-byte plan is no longer a candidate.
     assert allocations == [64]
     assert optimizer._tuned_workspace_plan == WorkspacePlan(1, 64)
-    assert optimizer.param_to_step_map[params[0]].item() == 1
+    assert optimizer.state[params[0]]["step"].item() == 1
     optimizer.step()
     assert allocations == [64, 64]
 
@@ -717,7 +723,7 @@ def test_previously_empty_rank_requires_explicit_calibration(cpu_adamw):
     _assert_unchanged(optimizer, params, saved)
     optimizer.autotune_workspace()
     optimizer.step()
-    assert optimizer.param_to_step_map[params[0]].item() == 1
+    assert optimizer.state[params[0]]["step"].item() == 1
 
 
 def test_pipeline_allocation_oom_does_not_switch_to_serial(monkeypatch):
@@ -738,7 +744,7 @@ def test_pipeline_allocation_oom_does_not_switch_to_serial(monkeypatch):
 
 
 @pytest.mark.parametrize("slot_bytes", [32, 128])
-def test_whole_trial_has_three_collectives_independent_of_chunk_count(
+def test_whole_trial_has_two_collectives_independent_of_chunk_count(
     monkeypatch, cpu_adamw, slot_bytes
 ):
     optimizer, params = _optimizer((33, 17))
@@ -750,12 +756,12 @@ def test_whole_trial_has_three_collectives_independent_of_chunk_count(
     )
     with torch.no_grad():
         optimizer._benchmark_workspace(*arguments)
-    assert calls == [(dist.ReduceOp.MIN, 3)] * 3
+    assert calls == [(dist.ReduceOp.MIN, 3)] * 2
     _assert_unchanged(optimizer, params, saved)
     optimizer.release_workspace()
 
 
-@pytest.mark.parametrize("phase", ["prepare", "execute", "restore"])
+@pytest.mark.parametrize("phase", ["execute", "restore"])
 def test_peer_trial_failure_restores_local_parameters(monkeypatch, cpu_adamw, phase):
     optimizer, params = _optimizer((33, 17))
     _select_plan(optimizer, WorkspacePlan(1, 32))
@@ -763,7 +769,7 @@ def test_peer_trial_failure_restores_local_parameters(monkeypatch, cpu_adamw, ph
     phases = []
 
     def all_reduce(value, op, group):
-        current = ("prepare", "execute", "restore")[len(phases)]
+        current = ("execute", "restore")[len(phases)]
         phases.append(current)
         if current == phase:
             value.copy_(torch.tensor([0, 0, phase != "restore"], dtype=value.dtype))
@@ -771,9 +777,7 @@ def test_peer_trial_failure_restores_local_parameters(monkeypatch, cpu_adamw, ph
     _distributed(monkeypatch, all_reduce)
     with torch.no_grad(), pytest.raises(RuntimeError):
         optimizer._benchmark_workspace(*arguments)
-    assert phases == (
-        ["prepare"] if phase == "prepare" else ["prepare", "execute", "restore"]
-    )
+    assert phases == ["execute", "restore"]
     _assert_unchanged(optimizer, params, saved)
     optimizer.release_workspace()
 
@@ -791,7 +795,7 @@ def test_partial_calibration_failure_restores_all_previous_chunks(
         if len(updates) == 3:
             assert any(
                 torch.count_nonzero(state["exp_avg"]).item()
-                for state in optimizer.param_to_cpu_states_map.values()
+                for state in optimizer.state.values()
             )
             raise RuntimeError("injected partial kernel failure")
 
@@ -884,7 +888,7 @@ def test_trial_oom_after_partial_update_restores_state_for_the_next_step(
 ):
     optimizer, params = _optimizer((33, 17))
     if dirty:
-        for state in optimizer.param_to_cpu_states_map.values():
+        for state in optimizer.state.values():
             state["exp_avg"].fill_(0.25)
             state["exp_avg_sq"].fill_(0.5)
     saved = _snapshot(optimizer, params)
@@ -1065,7 +1069,7 @@ def test_execution_failure_then_cpu_zero_failure_blocks_future_updates(
     monkeypatch, cpu_adamw
 ):
     optimizer, params = _optimizer((33,))
-    destination = optimizer.param_to_cpu_states_map[params[0]]["exp_avg"]
+    destination = optimizer.state[params[0]]["exp_avg"]
     zero_tensor = torch.Tensor.zero_
     run = optimizer._run_adamw
     calls = []
@@ -1087,7 +1091,7 @@ def test_execution_failure_then_cpu_zero_failure_blocks_future_updates(
         optimizer.autotune_workspace()
     assert optimizer._workspace_restore_failed
     assert len(calls) == 2
-    assert optimizer.param_to_step_map[params[0]].item() == 0
+    assert optimizer.state[params[0]]["step"].item() == 0
     for operation in (optimizer.step, optimizer.autotune_workspace):
         with pytest.raises(RuntimeError, match="could not restore"):
             operation()
@@ -1134,7 +1138,7 @@ def test_device_moment_reset_failure_is_sticky(monkeypatch, cpu_adamw, failure):
     assert failures == [True]
     assert optimizer._workspace_restore_failed
     assert optimizer.workspace is None
-    assert optimizer.param_to_step_map[params[0]].item() == 0
+    assert optimizer.state[params[0]]["step"].item() == 0
     torch.testing.assert_close(params[0], original_value, rtol=0, atol=0)
     for operation in (optimizer.step, optimizer.autotune_workspace):
         with pytest.raises(RuntimeError, match="could not restore"):
@@ -1143,10 +1147,7 @@ def test_device_moment_reset_failure_is_sticky(monkeypatch, cpu_adamw, failure):
 
 def test_failed_transfer_drain_prevents_rewriting_cpu_moments(monkeypatch, cpu_adamw):
     optimizer, params = _optimizer((33,))
-    moments = [
-        optimizer.param_to_cpu_states_map[params[0]][key]
-        for key in optimizer.state_keys
-    ]
+    moments = [optimizer.state[params[0]][key] for key in optimizer.state_keys]
     run = optimizer._run_adamw
     zero_tensor = torch.Tensor.zero_
     calls = 0
@@ -1325,7 +1326,7 @@ def test_chunks_match_adamw_for_tail_mixed_groups_dtypes_zero_and_replaced_gradi
             tolerance = 2 * torch.finfo(param.dtype).eps
             torch.testing.assert_close(param, expected, rtol=tolerance, atol=0)
             expected_step = iteration - (index == 1)
-            assert optimizer.param_to_step_map[param].item() == expected_step
+            assert optimizer.state[param]["step"].item() == expected_step
             if expected_step:
                 for key, value in reference.state[expected].items():
                     torch.testing.assert_close(
@@ -1356,7 +1357,7 @@ def test_transposed_parameter_fails_before_mutating_optimizer(operation):
 def test_empty_tensor_with_gradient_advances_once_without_workspace():
     optimizer, params = _optimizer((0,))
     optimizer.step()
-    assert optimizer.param_to_step_map[params[0]].item() == 1
+    assert optimizer.state[params[0]]["step"].item() == 1
     assert optimizer.workspace is None
     assert optimizer._tuned_workspace_plan is None
 
@@ -1374,12 +1375,13 @@ def test_amp_skip_never_calibrates_or_advances_counters(monkeypatch):
     scaler.step(optimizer)
     scaler.update()
     torch.testing.assert_close(params[0], value, rtol=0, atol=0)
-    assert optimizer.param_to_step_map[params[0]].item() == 0
+    assert optimizer.state[params[0]]["step"].item() == 0
     assert optimizer.workspace is None
 
 
+@pytest.mark.parametrize("free", [4096, 0], ids=["driver-free", "allocator-cache"])
 def test_first_step_calibrates_once_and_checkpoint_resume_updates_once(
-    monkeypatch, cpu_adamw
+    monkeypatch, cpu_adamw, free
 ):
     optimizer, params = _optimizer((33, 17, 1))
     references = [torch.nn.Parameter(param.detach().clone()) for param in params]
@@ -1398,7 +1400,9 @@ def test_first_step_calibrates_once_and_checkpoint_resume_updates_once(
         reference.step()
     assert len(calls) == 1
     saved = copy.deepcopy(optimizer.state_dict())
-    resumed, resumed_params = _optimizer((33, 17, 1))
+    resumed, resumed_params = _optimizer(
+        (33, 17, 1), WorkspaceRuntime(free=free, reserved=4096 - free)
+    )
     with torch.no_grad():
         for param, previous in zip(resumed_params, params):
             param.copy_(previous)
@@ -1414,7 +1418,7 @@ def test_first_step_calibrates_once_and_checkpoint_resume_updates_once(
         torch.testing.assert_close(param, expected, rtol=0, atol=0)
         for key, value in reference.state[expected].items():
             torch.testing.assert_close(resumed.state[param][key], value, rtol=0, atol=0)
-        assert resumed.param_to_step_map[param].item() == 3
+        assert resumed.state[param]["step"].item() == 3
 
 
 @pytest.mark.parametrize("saved_fraction", [None, 0.5], ids=["measured", "fixed"])

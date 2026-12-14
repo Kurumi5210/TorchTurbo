@@ -6,6 +6,7 @@ import hashlib
 import math
 import struct
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import replace
 from itertools import chain, groupby
 from statistics import median
 from time import perf_counter
@@ -110,8 +111,6 @@ class AdamWSwapMixin:
         self.device_runtime = device_runtime
         self.optimizer_memory_fraction = optimizer_memory_fraction
         self.param_to_name_map = dict(param_names) if param_names is not None else {}
-        self.param_to_cpu_states_map = {}
-        self.param_to_step_map = {}
         self.workspace: DeviceWorkspace | None = None
         self._tuned_workspace_plan: WorkspacePlan | None = None
         # (shared plan, slowest-rank median seconds, total HBM over ranks); identical on every rank.
@@ -140,8 +139,14 @@ class AdamWSwapMixin:
             if param.grad is not None
         ]
 
+    def _bind_workspace_parameters(self, params_with_groups):
+        try:
+            return bind_parameters(params_with_groups, self.state), None
+        except Exception as binding_error:  # noqa: BLE001 - Propagate errors to every rank.
+            return [], binding_error.with_traceback(None)
+
     def _workspace_bounds(
-        self, bound: list[BoundParameter], *, calibration: bool = False
+        self, bound: list[BoundParameter], *, reuse_cache: bool = True
     ) -> tuple[int, int]:
         """Return aligned bounds; only real updates may reuse allocator cache."""
         minimum = max((param.minimum_slot_bytes for param in bound), default=0)
@@ -151,7 +156,7 @@ class AdamWSwapMixin:
         runtime = self.device_runtime
         free, _ = runtime.memory_info()
         fraction = self.optimizer_memory_fraction
-        if fraction is None and not calibration:
+        if fraction is None and reuse_cache:
             free += runtime.memory_reserved() - runtime.memory_allocated()
         fraction = self._AUTO_WORKSPACE_FRACTION if fraction is None else fraction
         budget = int(free * fraction)
@@ -227,23 +232,31 @@ class AdamWSwapMixin:
         if self._workspace_restore_failed:
             raise _WorkspaceRestoreError()
 
-    def _fixed_workspace_plan(self, bound, error) -> WorkspacePlan:
+    def _shared_workspace_budget(self, bound, error=None) -> tuple[bool, int]:
+        """Return local activity and the smallest driver-free budget across active ranks."""
         capacity = 0
         inactive = torch.iinfo(torch.int64).max
         try:
             if error is None:
-                _, capacity = self._workspace_bounds(bound)
-        except Exception as exc:
-            error = exc.with_traceback(None)
+                _, capacity = self._workspace_bounds(bound, reuse_cache=False)
+        except Exception as budget_error:  # noqa: BLE001 - Propagate errors to every rank.
+            error = budget_error.with_traceback(None)
         shared = torch.tensor(
             -1 if error is not None else (capacity or inactive),
             device=self.device_runtime.device, dtype=torch.int64,
         )
         self._reduce_workspace_value(shared, dist.ReduceOp.MIN)
-        if shared.item() < 0:
+        budget = shared.item()
+        if budget < 0:
             detail = f": {error}" if error is not None else ""
-            raise RuntimeError(f"AdamW fixed workspace validation failed before any update{detail}") from error
-        return WorkspacePlan(1, shared.item() if capacity else 0)
+            raise RuntimeError(
+                f"AdamW workspace budget validation failed before any update{detail}"
+            ) from error
+        return bool(capacity), budget
+
+    def _fixed_workspace_plan(self, bound, error) -> WorkspacePlan:
+        active, budget = self._shared_workspace_budget(bound, error)
+        return WorkspacePlan(1, budget if active else 0)
 
     def _acquire_workspace(
         self, bound=None, *, error: Exception | None = None
@@ -254,15 +267,8 @@ class AdamWSwapMixin:
         # Reserve the status scalar before allocation; a retry reuses it for a byte budget.
         status = torch.ones(1, dtype=torch.int64, device=self.device_runtime.device)
         plan = WorkspacePlan(1, 0)
-        try:
-            if error is not None:
-                raise error
-            if bound is None:
-                bound = bind_parameters(
-                    self._active_parameters(), self.param_to_cpu_states_map
-                )
-        except Exception as binding_error:
-            error = binding_error.with_traceback(None)
+        if bound is None and error is None:
+            bound, error = self._bind_workspace_parameters(self._active_parameters())
         if self.optimizer_memory_fraction is not None:
             plan = self._fixed_workspace_plan(bound, error)
             self._workspace_plan = plan
@@ -399,7 +405,9 @@ class AdamWSwapMixin:
             and self.optimizer_memory_fraction is None else None
         )
 
-    def _reuse_workspace_calibration(self, signature: tuple[int, ...], budget: int) -> bool:
+    def _reuse_workspace_calibration(
+        self, signature: tuple[int, ...], num_active_ranks: int
+    ) -> bool:
         saved = self._pending_workspace_calibration
         if saved is None or saved.get("signature") != signature:
             return False
@@ -408,17 +416,16 @@ class AdamWSwapMixin:
             measurements = []
             for slots, size, elapsed, hbm in saved["measurements"]:
                 plan = WorkspacePlan(slots, size)
-                if size <= 0 or not math.isfinite(elapsed) or elapsed < 0 or hbm < plan.capacity_bytes:
+                if size <= 0 or not math.isfinite(elapsed) or elapsed < 0:
+                    return False
+                if hbm != plan.capacity_bytes * num_active_ranks:
                     return False
                 measurements.append((plan, elapsed, hbm))
         except (KeyError, TypeError, ValueError, OverflowError):
             return False
-        fitting = [entry for entry in measurements if entry[0].capacity_bytes <= budget]
-        if not fitting or not any(plan == previous for plan, _, _ in measurements):
+        if not any(plan == previous for plan, _, _ in measurements):
             return False
-        self._tuned_workspace_plan = (
-            previous if previous.capacity_bytes <= budget else self._select_measurement(fitting)[0]
-        )
+        self._tuned_workspace_plan = previous
         self._workspace_measurements = measurements
         self._workspace_signature = signature
         self._pending_workspace_calibration = None
@@ -471,14 +478,7 @@ class AdamWSwapMixin:
         self._check_workspace_restore()
         if self.optimizer_memory_fraction == 0:
             return 0
-        bound = []
-        error = None
-        try:
-            bound = bind_parameters(
-                self._active_parameters(), self.param_to_cpu_states_map
-            )
-        except Exception as binding_error:  # noqa: BLE001 - Propagate errors to every rank.
-            error = binding_error.with_traceback(None)
+        bound, error = self._bind_workspace_parameters(self._active_parameters())
         if self.optimizer_memory_fraction is not None:
             return self._fixed_workspace_plan(bound, error).capacity_bytes
         return self._autotune_workspace(bound, error=error, force=True)
@@ -497,57 +497,40 @@ class AdamWSwapMixin:
         self.release_workspace()
         runtime.synchronize()
         status = torch.ones(3, dtype=torch.int64, device=runtime.device)
-        allocation_status = torch.ones(1, dtype=torch.int64, device=runtime.device)
-        control = torch.zeros(1, dtype=torch.int64, device=runtime.device)
-        # Largest active shard and single-chunk slot, reduced together.
-        shard = torch.zeros(2, dtype=torch.int64, device=runtime.device)
-        limits = torch.ones(4, dtype=torch.int64, device=runtime.device)
-        layout = torch.zeros(2, dtype=torch.int64, device=runtime.device)
-        timing = torch.zeros((), dtype=torch.float32, device=runtime.device)
-        stats = self._workspace_calibration_stats = {
-            "reserved_before_bytes": runtime.memory_reserved(),
-            "cleanup_cleared_cache": False,
-            "output_mode": "none",
-        }
-        minimum = maximum = 0
+        stats = self._workspace_calibration_stats = {"output_mode": "none"}
         try:
             if error is not None:
                 raise error
-            minimum, maximum = self._workspace_bounds(bound, calibration=True)
-            shard[0] = max((param.local_param.nbytes for param in bound), default=0)
-            shard[1] = single_chunk_slot_bytes(bound)
-            limits[0] = maximum if minimum else torch.iinfo(torch.int64).max
-            limits[1] = not minimum or runtime.supports_async_streams
-            layout[0], layout[1] = self._local_workspace_signature(bound)
+            local_shard = max((param.local_param.nbytes for param in bound), default=0)
+            active = bool(local_shard)
             saved = self._pending_workspace_calibration
-            # MIN of (id, -id) agrees on the complete table, even if a rank loaded
-            # an older checkpoint or has different timings for the same layout.
             cache_id = 0
             if saved is not None and not force:
                 digest = hashlib.blake2b(repr(saved).encode(), digest_size=7).digest()
                 cache_id = 1 + int.from_bytes(digest, "big")
-            limits[2], limits[3] = cache_id, -cache_id
-        except Exception as budget_error:  # noqa: BLE001 - Propagate errors to every rank.
-            error = budget_error.with_traceback(None)
-        self._check_benchmark_phase(
-            status, error, "budget validation before any update"
-        )
-        self._reduce_workspace_value(shard, dist.ReduceOp.MAX)
-        max_shard, full_slot = shard.tolist()
-        stats["setup_seconds"] = perf_counter() - started
+            serial_only = active and not runtime.supports_async_streams
+            maxima = torch.tensor(
+                [local_shard, single_chunk_slot_bytes(bound), serial_only, cache_id, -cache_id],
+                dtype=torch.int64, device=runtime.device,
+            )
+            layout = torch.tensor(
+                [*self._local_workspace_signature(bound), active],
+                dtype=torch.int64, device=runtime.device,
+            )
+        except Exception as preparation_error:  # noqa: BLE001 - Propagate errors to every rank.
+            error = preparation_error.with_traceback(None)
+        self._check_benchmark_phase(status, error, "layout validation before any update")
+        self._reduce_workspace_value(maxima, dist.ReduceOp.MAX)
+        max_shard, full_slot, serial_only, max_id, negative_min_id = maxima.tolist()
         if not max_shard:
             stats["total_seconds"] = perf_counter() - started
             return 0
-        self._reduce_workspace_value(limits, dist.ReduceOp.MIN)
-        budget, overlap, min_id, negative_max_id = limits.tolist()
         self._reduce_workspace_value(layout, dist.ReduceOp.SUM)
-        signature = tuple(layout.tolist())
-        stats.update(
-            max_shard_bytes=max_shard,
-            single_chunk_slot_bytes=full_slot,
-            probe_budget_bytes=budget,
-        )
-        if min_id and min_id == -negative_max_id and self._reuse_workspace_calibration(signature, budget):
+        *signature_words, num_active_ranks = layout.tolist()
+        signature = tuple(signature_words)
+        if max_id and max_id == -negative_min_id and self._reuse_workspace_calibration(
+            signature, num_active_ranks
+        ):
             plan = self._tuned_workspace_plan
             assert plan is not None
             stats.update(output_mode="checkpoint", total_seconds=perf_counter() - started)
@@ -555,38 +538,38 @@ class AdamWSwapMixin:
                 "AdamW workspace restored from checkpoint: slots=%d, slot=%d bytes, "
                 "measured candidates=%d", plan.num_slots, plan.slot_bytes, len(self._workspace_measurements),
             )
-            return plan.capacity_bytes if minimum else 0
-        shared_candidates = self._workspace_candidates(max_shard, budget, bool(overlap), full_slot)
-        # Empty ranks run every trial without allocating, but keep the shared plan.
-        candidates = (
-            shared_candidates
-            if minimum
-            else (WorkspacePlan(1, 0),) * len(shared_candidates)
+            return plan.capacity_bytes if active else 0
+        allocation_status = torch.ones(1, dtype=torch.int64, device=runtime.device)
+        timing = torch.zeros((), dtype=torch.float32, device=runtime.device)
+        _, budget = self._shared_workspace_budget(bound)
+        stats.update(
+            reserved_before_bytes=runtime.memory_reserved(),
+            cleanup_cleared_cache=False,
+            probe_budget_bytes=budget,
         )
+        candidates = self._workspace_candidates(max_shard, budget, not serial_only, full_slot)
 
         measurements = []
         saved_params = []
         cpu_sink = None
         selected_capacity = 0
-        trials_started = None
         try:
-            preparation_started = perf_counter()
             error = None
             try:
+                if bound:
+                    trial_steps = torch.stack([param.step for param in bound]).add_(1)
+                    bound = [
+                        replace(param, step=step) for param, step in zip(bound, trial_steps)
+                    ]
                 saved_params = [
                     param.local_param.detach().to(device="cpu", copy=True)
                     for param in bound
                 ]
-                stats["snapshot_parameter_bytes"] = sum(
-                    param.nbytes for param in saved_params
-                )
-                zero_check_started = perf_counter()
                 zero_moments = all(
                     torch.count_nonzero(moment).item() == 0
                     for param in bound
                     for moment in (param.exp_avg, param.exp_avg_sq)
                 )
-                stats["zero_check_seconds"] = perf_counter() - zero_check_started
                 if zero_moments:
                     stats["output_mode"] = "real_zero_moments"
                 else:
@@ -596,20 +579,20 @@ class AdamWSwapMixin:
                     )
                     stats["output_mode"] = "scratch"
                 stats["output_bytes"] = cpu_sink.nbytes if cpu_sink is not None else 0
-                for plan in candidates:
-                    self._get_pipeline(plan)
+                if active:
+                    for plan in candidates:
+                        self._get_pipeline(plan)
                 runtime.synchronize()
             except Exception as preparation_error:  # noqa: BLE001 - Propagate errors to every rank.
                 error = preparation_error.with_traceback(None)
             self._check_benchmark_phase(status, error, "snapshot preparation")
-            stats["snapshot_seconds"] = perf_counter() - preparation_started
-            trials_started = perf_counter()
             ceiling = None
-            for plan, shared_plan in zip(candidates, shared_candidates):
+            for shared_plan in candidates:
                 # Candidates are ordered by slot size, not capacity.
                 if ceiling is not None and shared_plan.capacity_bytes >= ceiling:
                     continue
                 self.release_workspace()
+                plan = shared_plan if active else WorkspacePlan(1, 0)
                 try:
                     self._reserve_workspace(
                         plan.capacity_bytes, status=allocation_status
@@ -638,10 +621,9 @@ class AdamWSwapMixin:
                         ceiling,
                     )
                     continue
-                control.fill_(plan.capacity_bytes)
-                self._reduce_workspace_value(control, dist.ReduceOp.SUM)
                 elapsed = median(samples)
-                measurements.append((shared_plan, elapsed, control.item()))
+                total_bytes = shared_plan.capacity_bytes * num_active_ranks
+                measurements.append((shared_plan, elapsed, total_bytes))
                 logger.info_rank0(
                     "AdamW workspace calibration: rank0 slots=%d, slot=%d bytes, "
                     "capacity=%d bytes, step=%.3f ms",
@@ -655,7 +637,7 @@ class AdamWSwapMixin:
             self._tuned_workspace_plan = selected[0]
             self._workspace_signature = signature
             self._pending_workspace_calibration = None
-            selected_capacity = selected[0].capacity_bytes if minimum else 0
+            selected_capacity = selected[0].capacity_bytes if active else 0
             logger.info_rank0(
                 "AdamW workspace selected: rank0 slots=%d, slot=%d bytes, "
                 "capacity=%d bytes, step=%.3f ms, output=%s "
@@ -668,42 +650,25 @@ class AdamWSwapMixin:
             )
             return selected_capacity
         finally:
-            if trials_started is not None:
-                stats["trials_seconds"] = perf_counter() - trials_started
-            cleanup_started = perf_counter()
             saved_params.clear()
             if cpu_sink is not None:
                 # The caching host allocator would otherwise keep the pinned
                 # sink until exit. Every trial has synchronized its copies.
                 cpu_sink = None
                 runtime.empty_host_cache()
-            stats["release_host_seconds"] = perf_counter() - cleanup_started
-            cleanup_started = perf_counter()
             self.release_workspace()
-            stats["release_workspace_seconds"] = perf_counter() - cleanup_started
             reserved = runtime.memory_reserved()
             stats["reserved_after_trials_bytes"] = reserved
             # Retain the selected slab and allocator rounding, and preserve
             # cached forward/backward storage when trials reused that storage.
             allowance = selected_capacity + self._WORKSPACE_CACHE_MARGIN_BYTES
-            cleanup_started = perf_counter()
             if reserved - stats["reserved_before_bytes"] > allowance:
                 runtime.empty_cache()
                 stats["cleanup_cleared_cache"] = True
-            stats["empty_cache_seconds"] = perf_counter() - cleanup_started
-            stats["reserved_after_cleanup_bytes"] = runtime.memory_reserved()
             stats["total_seconds"] = perf_counter() - started
             logger.info_rank0(
-                "AdamW workspace calibration: rank0 total=%.3f s, setup=%.3f s, "
-                "snapshot=%.3f s, trials=%.3f s, release_host=%.3f s, "
-                "release_workspace=%.3f s, empty_cache=%.3f s, cleanup_cleared_cache=%s",
+                "AdamW workspace calibration: rank0 total=%.3f s, cleanup_cleared_cache=%s",
                 stats["total_seconds"],
-                stats["setup_seconds"],
-                stats.get("snapshot_seconds", 0.0),
-                stats.get("trials_seconds", 0.0),
-                stats["release_host_seconds"],
-                stats["release_workspace_seconds"],
-                stats["empty_cache_seconds"],
                 stats["cleanup_cleared_cache"],
             )
 
@@ -749,10 +714,7 @@ class AdamWSwapMixin:
                         else local_param.device
                     ),
                 )
-                state = {"step": step, **cpu_state}
-                self.state[param] = state
-                self.param_to_cpu_states_map[param] = state
-                self.param_to_step_map[param] = step
+                self.state[param] = {"step": step, **cpu_state}
 
     def _run_adamw(
         self,
@@ -779,22 +741,12 @@ class AdamWSwapMixin:
             maximize=group["maximize"],
         )
 
-    def _advance_steps(self, params_with_groups) -> None:
-        steps = [self.param_to_step_map[param] for param, _ in params_with_groups]
-        if steps:
-            torch._foreach_add_(steps, 1)
-
     def _step_on_device(self, params_with_groups) -> None:
         if self.device_runtime.turbo_device is TurboDevice.CPU:
             raise RuntimeError(
                 "workspace is unavailable; AdamW device update requires a CUDA/NPU runtime"
             )
-        bound = []
-        error = None
-        try:
-            bound = bind_parameters(params_with_groups, self.param_to_cpu_states_map)
-        except Exception as binding_error:  # noqa: BLE001 - Propagate errors to every rank.
-            error = binding_error.with_traceback(None)
+        bound, error = self._bind_workspace_parameters(params_with_groups)
         if self.optimizer_memory_fraction is None and self._tuned_workspace_plan is None:
             self._autotune_workspace(bound, error=error)
         status = torch.ones(1, dtype=torch.int32, device=self.device_runtime.device)
@@ -802,7 +754,8 @@ class AdamWSwapMixin:
         # Allocation and stream creation must finish before counters or values change.
         error = None
         try:
-            self._advance_steps(params_with_groups)
+            if bound:
+                torch._foreach_add_([param.step for param in bound], 1)
             if self.workspace is not None:
                 self._step_on_device_workspace(bound)
                 self._drop_workspace()
@@ -832,7 +785,6 @@ class AdamWSwapMixin:
         phase: str,
     ) -> None:
         """Finish a phase together, preserving the failure type across ranks."""
-        started = perf_counter()
         status.fill_(1)
         if error is not None:
             status[0] = 0
@@ -840,10 +792,6 @@ class AdamWSwapMixin:
             status[2] = phase != "restore"
         self._reduce_workspace_value(status, dist.ReduceOp.MIN)
         succeeded, out_of_memory, restored = status.tolist()
-        stats = self._workspace_calibration_stats
-        stats["coordination_seconds"] = stats.get("coordination_seconds", 0.0) + (
-            perf_counter() - started
-        )
         detail = f": {error}" if error is not None else ""
         if not restored:
             self._workspace_restore_failed = True
@@ -898,26 +846,6 @@ class AdamWSwapMixin:
         A missing sink requires verified zero moments, restored after the trial.
         """
         runtime = self.device_runtime
-        stats = self._workspace_calibration_stats
-        preparation_started = perf_counter()
-        steps = {}
-        preparation_error = None
-        try:
-            if bound:
-                step_values = torch.stack(
-                    [self.param_to_step_map[param.original] for param in bound]
-                ).add_(1)
-                steps = {
-                    param.original: step_values[index]
-                    for index, param in enumerate(bound)
-                }
-            runtime.synchronize()
-        except Exception as error:  # noqa: BLE001 - Propagate errors to every rank.
-            preparation_error = error.with_traceback(None)
-        self._check_benchmark_phase(status, preparation_error, "prepare")
-        stats["prepare_seconds"] = stats.get("prepare_seconds", 0.0) + (
-            perf_counter() - preparation_started
-        )
         execution_error = None
         elapsed = 0.0
         try:
@@ -928,18 +856,15 @@ class AdamWSwapMixin:
                         bound,
                         self._workspace_plan,
                         self.workspace,
-                        steps,
                         self._run_adamw,
                         pipeline=self._get_pipeline(self._workspace_plan),
                         cpu_sink=cpu_sink,
                     )
                 elapsed = perf_counter() - started
-                stats["execute_seconds"] = stats.get("execute_seconds", 0.0) + elapsed
             except Exception as error:  # noqa: BLE001 - Propagate errors to every rank.
                 execution_error = error.with_traceback(None)
             self._check_benchmark_phase(status, execution_error, "execute")
         finally:
-            restore_started = perf_counter()
             restore_error = None
             drained = True
             if execution_error is not None:
@@ -950,16 +875,11 @@ class AdamWSwapMixin:
                 except Exception as error:  # noqa: BLE001 - Propagate errors to every rank.
                     restore_error = error.with_traceback(None)
                     drained = False
-            parameter_restore_started = perf_counter()
             for param, saved in zip(bound, saved_params):
                 try:
                     param.local_param.copy_(saved)
                 except Exception as error:  # noqa: BLE001 - Propagate errors to every rank.
                     restore_error = error.with_traceback(None)
-            stats["parameter_restore_seconds"] = stats.get(
-                "parameter_restore_seconds", 0.0
-            ) + (perf_counter() - parameter_restore_started)
-            moment_reset_started = perf_counter()
             if cpu_sink is None and drained:
                 if execution_error is None and self.workspace is not None:
                     try:
@@ -975,16 +895,10 @@ class AdamWSwapMixin:
                                 moment.zero_()
                             except Exception as error:  # noqa: BLE001 - Propagate errors to every rank.
                                 restore_error = error.with_traceback(None)
-            stats["moment_reset_seconds"] = stats.get("moment_reset_seconds", 0.0) + (
-                perf_counter() - moment_reset_started
-            )
             try:
                 runtime.synchronize()
             except Exception as error:  # noqa: BLE001 - Propagate errors to every rank.
                 restore_error = error.with_traceback(None)
-            stats["restore_seconds"] = stats.get("restore_seconds", 0.0) + (
-                perf_counter() - restore_started
-            )
             self._check_benchmark_phase(status, restore_error, "restore")
         return elapsed
 
@@ -1005,7 +919,6 @@ class AdamWSwapMixin:
             bound,
             self._workspace_plan,
             self.workspace,
-            self.param_to_step_map,
             self._run_adamw,
             pipeline=self._get_pipeline(self._workspace_plan),
         )
@@ -1036,14 +949,10 @@ class AdamWSwapMixin:
                 cpu_param.copy_(local_param.detach())
             for cpu_grad, local_grad in zip(cpu_grads, local_grads):
                 cpu_grad.copy_(local_grad)
-            self._advance_steps(batch)
-            self._run_adamw(
-                cpu_params,
-                cpu_grads,
-                [self.param_to_cpu_states_map[param] for param, _ in batch],
-                [self.param_to_step_map[param] for param, _ in batch],
-                group,
-            )
+            states = [self.state[param] for param, _ in batch]
+            steps = [state["step"] for state in states]
+            torch._foreach_add_(steps, 1)
+            self._run_adamw(cpu_params, cpu_grads, states, steps, group)
             for local_param, cpu_param in zip(local_params, cpu_params):
                 local_param.copy_(cpu_param)
 
@@ -1143,26 +1052,21 @@ class AdamWSwap(torch.optim.AdamW, AdamWSwapMixin):
                     "loaded state dict contains state for unknown parameter "
                     f"id {saved_id!r}"
                 )
-            cpu_state = self.param_to_cpu_states_map.get(param)
-            if cpu_state is None:
+            state = self.state.get(param)
+            if state is None:
                 raise ValueError(
                     "loaded state dict contains state for a parameter without "
                     "swap state"
                 )
             for key, value in saved_state.items():
+                if key not in state:
+                    continue
                 if isinstance(value, DTensor):
                     value = value.to_local()
-                if key == "step":
-                    step = self.param_to_step_map[param]
-                    if not torch.is_tensor(value):
-                        value = torch.tensor(value)
-                    self._validate_state_shape(param, key, value, step)
-                    step.copy_(value)
-                elif key in self.state_keys:
-                    self._validate_state_shape(param, key, value, cpu_state[key])
-                    cpu_state[key].copy_(value)
-                # Other keys (e.g. amsgrad ``max_exp_avg_sq``) have no swap
-                # counterpart and are ignored.
+                if key == "step" and not torch.is_tensor(value):
+                    value = torch.tensor(value)
+                self._validate_state_shape(param, key, value, state[key])
+                state[key].copy_(value)
         self.load_workspace_calibration_state_dict(
             state_dict.get("adamw_workspace", self.workspace_calibration_state_dict())
         )

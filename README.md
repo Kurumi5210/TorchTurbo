@@ -197,17 +197,17 @@ and uses the slowest rank's time. Within 3% of the fastest median, AdamWSwap
 selects the candidate with the smallest total HBM allocation across ranks.
 AdamWSwap saves these measurements and the selected plan in the optimizer
 checkpoint, including FSDP2 DCP. On the first active step after resume, all
-ranks check the saved table against their devices, world size, active shard
-layouts and current memory budget. A match reuses the measured plan without
-dummy updates or host snapshots. If the selected plan exceeds the budget,
-AdamWSwap chooses among the measured plans that still fit. A fresh optimizer
-loading a legacy or fixed-fraction checkpoint, a different layout, or
-inconsistent rank records triggers a new sweep. Calling `autotune_workspace()`
+ranks check that their saved measurements agree and match their devices,
+world size and active shard layouts. A match skips dummy updates and host
+snapshots. A fresh optimizer loads no measurements from legacy or fixed-fraction
+checkpoints. Missing or inconsistent records and layout changes trigger a new
+sweep. Calling `autotune_workspace()`
 explicitly after backward also takes fresh measurements in automatic mode.
 Two-slot candidates are excluded if any active rank cannot fit both slots.
-Later updates use the selected plan unchanged. If it no longer fits, all ranks
-switch to the measured candidate that fits now, chosen by the same rule; only if
-none fits must you recalibrate on all ranks.
+Every real update in automatic mode, including the first one after resume,
+counts reusable allocator cache (`reserved - allocated`) alongside free device
+memory. If the selected plan no longer fits, all ranks switch to a measured
+plan that fits using the same selection rule. Recalibrate only if none fits.
 If a calibration candidate runs out of device memory on any rank, every rank
 first restores its parameters and moments, then skips that capacity and every
 larger one and continues with the smaller candidates. Calibration fails only if
@@ -238,7 +238,8 @@ After calibration with nonzero moments, AdamWSwap releases its pinned output
 ring and clears unused blocks from the process's host allocator cache. On NPU
 it synchronizes the current device before clearing that cache. It clears the
 device allocator cache only if reserved memory grew beyond the selected
-workspace plus a 64 MiB allowance. Logs report setup, snapshot, trials and cleanup separately.
+workspace plus a 64 MiB allowance. Logs report each candidate's median and the
+total calibration time.
 Each real step binds its current gradients once. Successful execution drains its
 streams before releasing the slab; external and error cleanup retain device
 synchronization. Ordinary steps do not clear cache. The result is the measured

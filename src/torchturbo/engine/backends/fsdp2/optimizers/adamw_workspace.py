@@ -87,7 +87,7 @@ class WorkspacePlan:
 
 @dataclass(frozen=True)
 class BoundParameter:
-    """Current local parameter, gradient, and canonical CPU moment tensors."""
+    """Current local parameter, gradient, step counter, and CPU moments."""
 
     original: torch.Tensor
     local_param: torch.Tensor
@@ -95,6 +95,7 @@ class BoundParameter:
     group: dict[str, Any]
     exp_avg: torch.Tensor
     exp_avg_sq: torch.Tensor
+    step: torch.Tensor
 
     @property
     def numel(self) -> int:
@@ -107,7 +108,7 @@ class BoundParameter:
 
 def bind_parameters(
     params_with_groups: Sequence[tuple[torch.Tensor, dict[str, Any]]],
-    cpu_state_map: Mapping[torch.Tensor, Mapping[str, torch.Tensor]],
+    states: Mapping[torch.Tensor, Mapping[str, torch.Tensor]],
 ) -> list[BoundParameter]:
     """Bind views for this step without retaining gradients across steps."""
     bound = []
@@ -117,7 +118,7 @@ def bind_parameters(
             continue
         local_param = original.to_local() if isinstance(original, DTensor) else original
         local_grad = grad.to_local() if isinstance(grad, DTensor) else grad
-        state = cpu_state_map[original]
+        state = states[original]
         for name, tensor in (
             ("parameter", local_param),
             ("gradient", local_grad),
@@ -137,6 +138,7 @@ def bind_parameters(
                 group,
                 state["exp_avg"],
                 state["exp_avg_sq"],
+                state["step"],
             )
         )
     return bound
@@ -152,8 +154,6 @@ class ChunkSpan:
     exp_avg: torch.Tensor
     exp_avg_sq: torch.Tensor
     moment_offset: int
-    start: int
-    numel: int
 
 
 def iter_chunks(
@@ -194,7 +194,7 @@ def iter_chunks(
                 continue
             numel = min(remaining, available)
             views = tuple(tensor.view(-1).narrow(0, start, numel) for tensor in tensors)
-            chunk.append(ChunkSpan(parameter, *views, moment_offset, start, numel))
+            chunk.append(ChunkSpan(parameter, *views, moment_offset))
             moment_offset += numel * moment_element_bytes
             start += numel
     if chunk:
@@ -295,7 +295,6 @@ def _copy_in(entries: list) -> None:
 
 def _compute(
     entries: list,
-    steps: Mapping[torch.Tensor, torch.Tensor],
     run_adamw: Callable[..., None],
 ) -> None:
     batches: dict[tuple[int, torch.device, torch.dtype], list] = {}
@@ -308,7 +307,7 @@ def _compute(
             [span.param for span, _, _ in batch],
             [span.grad for span, _, _ in batch],
             [state for _, state, _ in batch],
-            [steps[span.parameter.original] for span, _, _ in batch],
+            [span.parameter.step for span, _, _ in batch],
             batch[0][0].parameter.group,
         )
 
@@ -355,7 +354,6 @@ def run_workspace(
     bound: Sequence[BoundParameter],
     plan: WorkspacePlan,
     workspace: DeviceWorkspace,
-    steps: Mapping[torch.Tensor, torch.Tensor],
     run_adamw: Callable[..., None],
     *,
     pipeline: PipelineStreams | None = None,
@@ -389,7 +387,7 @@ def run_workspace(
             for chunk in iter_chunks(bound, plan.slot_bytes):
                 entries = _stage_views(chunk, plan, 0, workspace, cpu_sink)
                 _copy_in(entries)
-                _compute(entries, steps, run_adamw)
+                _compute(entries, run_adamw)
                 _copy_out(entries)
         except BaseException:
             try:
@@ -420,7 +418,7 @@ def run_workspace(
                 events.input_ready.record(pipeline.h2d)
             with runtime.stream(caller):
                 caller.wait_event(events.input_ready)
-                _compute(entries, steps, run_adamw)
+                _compute(entries, run_adamw)
                 events.compute_done.record(caller)
             with runtime.stream(pipeline.d2h):
                 pipeline.d2h.wait_event(events.compute_done)

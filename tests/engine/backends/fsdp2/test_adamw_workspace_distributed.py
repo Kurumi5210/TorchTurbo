@@ -74,7 +74,10 @@ def _run_workspace_checkpoint_resume(rank, directory):
             checkpoint.save_model(model, str(directory / "model"))
             checkpoint.save_optimizer(trained, model, str(directory / "optim"))
 
-            resumed, params = _optimizer((33, 17, 1), WorkspaceRuntime(free=640 if rank else 4096))
+            runtime = (
+                WorkspaceRuntime(free=0, reserved=768, allocated=128) if rank else WorkspaceRuntime()
+            )
+            resumed, params = _optimizer((33, 17, 1), runtime)
             resumed_model = torch.nn.ParameterList(params)
             checkpoint.load_model(resumed_model, str(directory / "model"))
             checkpoint.load_optimizer(resumed, resumed_model, str(directory / "optim"))
@@ -132,9 +135,7 @@ def _run_workspace_coordination(rank, init_file, empty_peer):
         expected_bounds = (
             (32, 640) if rank == 0 else ((0, 0) if empty_peer else (32, 320))
         )
-        bound = bind_parameters(
-            optimizer._active_parameters(), optimizer.param_to_cpu_states_map
-        )
+        bound = bind_parameters(optimizer._active_parameters(), optimizer.state)
         assert optimizer._workspace_bounds(bound) == expected_bounds
         with patch.object(optimizer, "optimizer_memory_fraction", 0.5):
             expected_fixed = (640 if rank == 0 else 0) if empty_peer else 320
@@ -207,6 +208,9 @@ def _run_workspace_coordination(rank, init_file, empty_peer):
                 if rank == 1:
                     expected_measurements = [0] * 12
             assert measured_capacities == expected_measurements
+            num_active_ranks = 1 if empty_peer else 2
+            for plan, _, total_bytes in optimizer._workspace_measurements:
+                assert total_bytes == plan.capacity_bytes * num_active_ranks
             _assert_unchanged(optimizer, params, saved)
             assert optimizer.workspace is None
             assert runtime.cache_clears == 0
@@ -224,7 +228,7 @@ def _run_workspace_coordination(rank, init_file, empty_peer):
             for param, reference_param in zip(params, reference_params):
                 torch.testing.assert_close(param, reference_param, rtol=0, atol=0)
                 expected_step = 0 if param.grad is None else 1
-                assert optimizer.param_to_step_map[param].item() == expected_step
+                assert optimizer.state[param]["step"].item() == expected_step
                 if expected_step:
                     for key, value in reference.state[reference_param].items():
                         torch.testing.assert_close(
@@ -325,8 +329,8 @@ def _run_calibration_phase_failure(rank, init_file, phase):
                 optimizer.step()
         assert optimizer.workspace is None
         assert all(
-            step.item() == (1 if phase == "update" else 0)
-            for step in optimizer.param_to_step_map.values()
+            state["step"].item() == (1 if phase == "update" else 0)
+            for state in optimizer.state.values()
         )
         if phase != "update" and (rank == 0 or phase != "restore"):
             _assert_unchanged(optimizer, params, saved)
@@ -425,7 +429,7 @@ def _run_empty_then_active(rank, init_file):
                 assert optimizer._workspace_plan.capacity_bytes == (160 if rank == 0 else 0)
                 for param, reference_param in zip(params, reference_params):
                     torch.testing.assert_close(param, reference_param, rtol=0, atol=0)
-                    step = optimizer.param_to_step_map[param].item()
+                    step = optimizer.state[param]["step"].item()
                     assert step == (expected_step if rank == 0 else 0)
                     if rank == 0:
                         for key, value in reference.state[reference_param].items():
@@ -477,7 +481,7 @@ def _run_mixed_initial_moments(rank, init_file):
             for param in params:
                 optimizer.state[param]["exp_avg"].fill_(0.25)
                 optimizer.state[param]["exp_avg_sq"].fill_(0.5)
-        assert all(optimizer.param_to_step_map[param].item() == 0 for param in params)
+        assert all(optimizer.state[param]["step"].item() == 0 for param in params)
         saved = _snapshot(optimizer, params)
         reference_params = [
             torch.nn.Parameter(param.detach().clone()) for param in params

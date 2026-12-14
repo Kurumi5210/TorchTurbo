@@ -171,7 +171,6 @@ def _bindings(specs=((25, torch.float32), (17, torch.float16), (11, torch.bfloat
     groups = [{"lr": 0.25}, {"lr": 0.5}]
     params = []
     states = {}
-    steps = {}
     params_with_groups = []
     for index, (numel, dtype) in enumerate(specs):
         param = torch.nn.Parameter(torch.arange(numel, dtype=dtype).mul_(0.25))
@@ -179,11 +178,11 @@ def _bindings(specs=((25, torch.float32), (17, torch.float16), (11, torch.bfloat
         states[param] = {
             "exp_avg": torch.full_like(param, index + 0.25),
             "exp_avg_sq": torch.full_like(param, index + 0.5),
+            "step": torch.tensor(float(index + 5)),
         }
-        steps[param] = torch.tensor(float(index + 5))
         params.append(param)
         params_with_groups.append((param, groups[index % len(groups)]))
-    return params, states, steps, bind_parameters(params_with_groups, states)
+    return params, states, bind_parameters(params_with_groups, states)
 
 
 def _queued_update(runtime, submissions, fail_on=None):
@@ -225,9 +224,7 @@ def test_optimizer_drops_drained_pipeline_without_another_global_sync(monkeypatc
     enqueue_copies(monkeypatch, runtime)
     optimizer, params = _optimizer((33, 17), runtime)
     _select_plan(optimizer, WorkspacePlan(2, 32))
-    bound = bind_parameters(
-        optimizer._active_parameters(), optimizer.param_to_cpu_states_map
-    )
+    bound = bind_parameters(optimizer._active_parameters(), optimizer.state)
     expected = _expected(bound)
     storages = []
     initialize = DeviceWorkspace.__init__
@@ -248,14 +245,14 @@ def test_optimizer_drops_drained_pipeline_without_another_global_sync(monkeypatc
         torch.testing.assert_close(parameter.local_param, param, rtol=0, atol=0)
         torch.testing.assert_close(parameter.exp_avg, avg, rtol=0, atol=0)
         torch.testing.assert_close(parameter.exp_avg_sq, square, rtol=0, atol=0)
-        assert optimizer.param_to_step_map[original].item() == 1
+        assert optimizer.state[original]["step"].item() == 1
 
 
 @pytest.mark.parametrize("overlap", [False, True])
 def test_reused_slots_preserve_data_and_event_generations(monkeypatch, overlap):
     runtime = QueuedRuntime()
     enqueue_copies(monkeypatch, runtime)
-    params, _, steps, bound = _bindings(
+    params, _, bound = _bindings(
         ((257, torch.float32), (131, torch.float16), (67, torch.bfloat16))
     )
     plan = WorkspacePlan(2 if overlap else 1, 64)
@@ -264,7 +261,7 @@ def test_reused_slots_preserve_data_and_event_generations(monkeypatch, overlap):
     pipeline = PipelineStreams(runtime) if overlap else None
     submissions = []
     update = _queued_update(runtime, submissions)
-    saved_steps = [step.clone() for step in steps.values()]
+    saved_steps = [parameter.step.clone() for parameter in bound]
     num_chunks = len(list(iter_chunks(bound, plan.slot_bytes)))
     assert num_chunks > 6 * plan.num_slots
 
@@ -272,14 +269,14 @@ def test_reused_slots_preserve_data_and_event_generations(monkeypatch, overlap):
         expected = _expected(bound)
         # The slab can have a preceding producer on the caller's stream.
         runtime.enqueue("producer", workspace._require_storage().zero_)
-        run_workspace(bound, plan, workspace, steps, update, pipeline=pipeline)
+        run_workspace(bound, plan, workspace, update, pipeline=pipeline)
         assert all(task.done for task in runtime.tasks)
         for parameter, (param, avg, square) in zip(bound, expected):
             torch.testing.assert_close(parameter.local_param, param, rtol=0, atol=0)
             torch.testing.assert_close(parameter.exp_avg, avg, rtol=0, atol=0)
             torch.testing.assert_close(parameter.exp_avg_sq, square, rtol=0, atol=0)
-        for step, original in zip(steps.values(), saved_steps):
-            torch.testing.assert_close(step, original, rtol=0, atol=0)
+        for parameter, original in zip(bound, saved_steps):
+            torch.testing.assert_close(parameter.step, original, rtol=0, atol=0)
         for param in params:
             param.grad.add_(0.125)
 
@@ -305,7 +302,7 @@ def test_reused_slots_preserve_data_and_event_generations(monkeypatch, overlap):
 
 
 def test_chunk_tail_and_mixed_dtype_views_cover_original_storage():
-    _, _, _, bound = _bindings()
+    _, _, bound = _bindings()
     chunks = list(iter_chunks(bound, 64))
     assert all(chunks)
     for parameter in bound:
@@ -314,7 +311,6 @@ def test_chunk_tail_and_mixed_dtype_views_cover_original_storage():
         ]
         cursor = 0
         for span in spans:
-            assert span.start == cursor
             assert span.moment_offset % 16 == 0
             assert (
                 span.moment_offset + span.exp_avg.numel() * span.exp_avg.element_size()
@@ -326,16 +322,18 @@ def test_chunk_tail_and_mixed_dtype_views_cover_original_storage():
                 (span.exp_avg, parameter.exp_avg),
                 (span.exp_avg_sq, parameter.exp_avg_sq),
             ):
+                assert view.storage_offset() == original.storage_offset() + cursor
+                assert view.numel() == span.param.numel()
                 assert (
                     view.untyped_storage().data_ptr()
                     == original.untyped_storage().data_ptr()
                 )
-            cursor += span.numel
+            cursor += span.param.numel()
         assert cursor == parameter.numel
     first_spans = [
         span for chunk in chunks for span in chunk if span.parameter is bound[0]
     ]
-    assert [span.numel for span in first_spans] == [8, 8, 8, 1]
+    assert [span.param.numel() for span in first_spans] == [8, 8, 8, 1]
 
 
 @pytest.mark.parametrize("field", ["parameter", "gradient", "exp_avg", "exp_avg_sq"])
@@ -371,7 +369,7 @@ def test_binding_rejects_strided_slice_with_holes():
 def test_calibration_sink_keeps_canonical_moments_unchanged(monkeypatch, slot_bytes):
     runtime = QueuedRuntime()
     enqueue_copies(monkeypatch, runtime)
-    _, states, steps, bound = _bindings()
+    _, states, bound = _bindings()
     plan = WorkspacePlan(2, slot_bytes)
     workspace = DeviceWorkspace(runtime, plan.capacity_bytes)
     pipeline = PipelineStreams(runtime)
@@ -386,7 +384,6 @@ def test_calibration_sink_keeps_canonical_moments_unchanged(monkeypatch, slot_by
         bound,
         plan,
         workspace,
-        steps,
         _queued_update(runtime, []),
         pipeline=pipeline,
         cpu_sink=sink,
@@ -403,14 +400,13 @@ def test_calibration_sink_keeps_canonical_moments_unchanged(monkeypatch, slot_by
 
 def test_two_slot_plan_without_streams_does_not_execute_serially():
     runtime = QueuedRuntime()
-    _, _, steps, bound = _bindings(((41, torch.float32),))
+    _, _, bound = _bindings(((41, torch.float32),))
     plan = WorkspacePlan(2, 64)
     with pytest.raises(ValueError, match="requires a pipeline"):
         run_workspace(
             bound,
             plan,
             DeviceWorkspace(runtime, plan.capacity_bytes),
-            steps,
             _queued_update(runtime, []),
         )
     assert not runtime.tasks
@@ -421,7 +417,7 @@ def test_partial_submission_failure_drains_all_streams_without_missing_events(
 ):
     runtime = QueuedRuntime()
     enqueue_copies(monkeypatch, runtime)
-    _, _, steps, bound = _bindings(((41, torch.float32),))
+    _, _, bound = _bindings(((41, torch.float32),))
     plan = WorkspacePlan(2, 64)
     workspace = DeviceWorkspace(runtime, plan.capacity_bytes)
     storage = weakref.ref(workspace._require_storage())
@@ -433,7 +429,6 @@ def test_partial_submission_failure_drains_all_streams_without_missing_events(
             bound,
             plan,
             workspace,
-            steps,
             _queued_update(runtime, submissions, fail_on=3),
             pipeline=pipeline,
         )
@@ -450,7 +445,9 @@ def test_zero_size_parameters_and_missing_gradients_produce_no_chunks():
     empty = torch.nn.Parameter(torch.empty(0))
     empty.grad = torch.empty(0)
     skipped = torch.nn.Parameter(torch.ones(4))
-    states = {empty: {"exp_avg": torch.empty(0), "exp_avg_sq": torch.empty(0)}}
+    states = {
+        empty: {"exp_avg": torch.empty(0), "exp_avg_sq": torch.empty(0), "step": torch.zeros(())}
+    }
     bound = bind_parameters([(empty, {}), (skipped, {})], states)
     assert len(bound) == 1 and bound[0].minimum_slot_bytes == 0
     assert list(iter_chunks(bound, 0)) == []
@@ -474,9 +471,9 @@ def _enqueue_workspace_zero(monkeypatch, runtime, workspace):
 def test_reset_moments_reuses_read_only_slot_zero_and_finishes_cpu_writes(monkeypatch):
     runtime = QueuedRuntime()
     enqueue_copies(monkeypatch, runtime)
-    params, states, steps, bound = _bindings()
+    params, states, bound = _bindings()
     saved = [
-        (param.detach().clone(), param.grad.clone(), steps[param].clone())
+        (param.detach().clone(), param.grad.clone(), states[param]["step"].clone())
         for param in params
     ]
     plan = WorkspacePlan(2, 96)
@@ -528,19 +525,19 @@ def test_reset_moments_reuses_read_only_slot_zero_and_finishes_cpu_writes(monkey
     for param, (value, grad, step) in zip(params, saved):
         torch.testing.assert_close(param, value, rtol=0, atol=0)
         torch.testing.assert_close(param.grad, grad, rtol=0, atol=0)
-        torch.testing.assert_close(steps[param], step, rtol=0, atol=0)
-        for moment in states[param].values():
-            assert torch.count_nonzero(moment).item() == 0
+        torch.testing.assert_close(states[param]["step"], step, rtol=0, atol=0)
+        for key in ("exp_avg", "exp_avg_sq"):
+            assert torch.count_nonzero(states[param][key]).item() == 0
 
 
 def test_reset_moments_submission_failure_drains_already_queued_writes(monkeypatch):
     runtime = QueuedRuntime()
     enqueue_copies(monkeypatch, runtime)
-    params, _, steps, bound = _bindings(((41, torch.float32),))
+    params, _, bound = _bindings(((41, torch.float32),))
     saved = (
         params[0].detach().clone(),
         params[0].grad.clone(),
-        steps[params[0]].clone(),
+        bound[0].step.clone(),
     )
     plan = WorkspacePlan(2, 64)
     workspace = DeviceWorkspace(runtime, plan.capacity_bytes)
@@ -571,6 +568,6 @@ def test_reset_moments_submission_failure_drains_already_queued_writes(monkeypat
     assert runtime.global_synchronizations == 0
     torch.testing.assert_close(params[0], saved[0], rtol=0, atol=0)
     torch.testing.assert_close(params[0].grad, saved[1], rtol=0, atol=0)
-    torch.testing.assert_close(steps[params[0]], saved[2], rtol=0, atol=0)
+    torch.testing.assert_close(bound[0].step, saved[2], rtol=0, atol=0)
     del workspace
     assert storage() is None

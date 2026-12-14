@@ -154,11 +154,12 @@ Muon 支持 `full` 和 `optimizer` 两种 CPU offload，`optimizer_memory_fracti
 每次取最慢 rank 的耗时，再计算中位数。在比最快中位数慢不超过 3% 的候选组合中，
 选择各 rank 的 HBM 分配总量最小的一组。任一活跃 rank 放不下双槽时，寻优不考虑双槽。
 AdamWSwap 将候选实测耗时和选中的方案一同写入优化器 checkpoint，支持 FSDP2 DCP。
-续训首次出现活跃梯度时，所有 rank 核对设备、进程数、活跃分片布局和显存预算。
-条件匹配就复用已测方案，跳过 dummy run 和 CPU 快照。预算收紧时从仍能放下的已测候选中选择。
+续训首次出现活跃梯度时，所有 rank 核对实测记录是否一致，以及设备、进程数和活跃分片布局是否匹配。
+匹配时复用已测方案，跳过 dummy run 和 CPU 快照。
 新建优化器从旧 checkpoint 或固定系数 checkpoint 恢复、布局变化、各 rank 的记录不一致时会重新实测。
 在自动模式下，backward 后显式调用 `autotune_workspace()` 也会重新实测。
-后续 step 按原方案执行；方案不再适用时，所有 rank 一起改用已测候选中当前放得下的方案（同样取最快 3% 内显存最小者），都放不下才报错并要求重新校准。
+自动模式下，每次正式更新（包括续训第一步）都会将可复用的分配器缓存（`reserved - allocated`）与设备空闲显存一起计入预算。
+原方案不再适用时，所有 rank 一起改用已测候选中当前放得下的方案（同样取最快 3% 内显存最小者），都放不下才报错并要求重新校准。
 校准中任一 rank 的某个候选显存不足（OOM）时，所有 rank 先恢复参数和 moments，再跳过该容量及更大的候选，
 继续测更小的候选；最小候选也 OOM 才报错。正式更新分配 workspace 时 OOM，所有 rank 在任何值改变前
 改用该容量以下的已测方案重试。其他分配或试跑失败、以及任何恢复失败，所有 rank 报错。实际更新中途失败后
@@ -177,7 +178,7 @@ moments 地址，每轮结束后复用现有设备 slot 的零值，经 D2H 恢�
 非零 moment 校准结束后，AdamWSwap 释放临时锁页输出区，并清理进程的 host allocator 中空闲的锁页块。
 NPU 在清理前同步当前设备。设备 allocator 仅在 reserved 相对校准开始时的增量超过
 所选 workspace 加 64 MiB 余量时清理缓存。
-日志分别记录 setup、snapshot、trials 和清理耗时。每个正式 step 只绑定一次当前梯度，
+日志记录各候选的耗时中位数和校准总耗时。每个正式 step 只绑定一次当前梯度，
 成功执行在流级排空后释放 workspace；外部释放和异常路径保留设备同步。
 正常 step 不清 cache。选出的是候选范围内的实测结果，不保证全局最优；
 `optimizer_memory_fraction=0` 的 CPU 更新路径不做校准。

@@ -10,12 +10,16 @@ from torch import nn
 from torchturbo.engine.backends.fsdp2.backend import FSDP2Backend
 from torchturbo.engine.backends.fsdp2.config import CPUOffloadConfig, FSDPConfig
 from torchturbo.engine.backends.fsdp2.optimizers.adamw import AdamWSwap
+from torchturbo.engine.backends.fsdp2.optimizers.adamw_workspace import bind_parameters
 from torchturbo.engine.backends.fsdp2.optimizers.memory import (
     OptimizerMemoryController,
     _TensorSpec,
 )
 from torchturbo.engine.backends.fsdp2.qk_clip import install_qk_clip
-from torchturbo.engine.checkpoint.coordinator import CheckpointCoordinator, CheckpointExportPluginConsumer
+from torchturbo.engine.checkpoint.coordinator import (
+    CheckpointCoordinator,
+    CheckpointExportPluginConsumer,
+)
 from torchturbo.engine.config import EngineConfig, MuonOptimizerConfig, QKClipConfig
 from torchturbo.engine.core import TorchTurboEngine
 from torchturbo.engine.optimizers import (
@@ -291,26 +295,26 @@ def test_restore_allocation_failure_keeps_cpu_state(runtime, monkeypatch):
     assert not engine.backend._optimizer_memory.is_suspended
 
 
-def test_swap_counter_alias_is_rebound(runtime):
+def test_swap_counter_survives_offload_and_restore(runtime):
     if runtime.device.type == "cpu":
         pytest.skip("requires actual device state")
     param = nn.Parameter(torch.ones(3, device=runtime.device))
     optimizer = AdamWSwap([param], device_runtime=runtime, optimizer_memory_fraction=0)
     # Isolate counter migration from the fused AdamW kernel availability.
-    step = torch.tensor(7.0, device=runtime.device)
-    optimizer.state[param]["step"] = step
-    optimizer.param_to_step_map[param] = step
-    del step
+    optimizer.state[param]["step"] = torch.tensor(7.0, device=runtime.device)
+    original = weakref.ref(optimizer.state[param]["step"])
     controller = OptimizerMemoryController(optimizer, runtime)
     controller.offload()
     assert optimizer.state[param]["step"].device.type == "cpu"
-    assert optimizer.param_to_step_map[param] is optimizer.state[param]["step"]
+    assert original() is None
     with pytest.raises(RuntimeError, match="optimizer is suspended"):
         optimizer.load_state_dict(optimizer.state_dict())
     controller.restore()
-    assert optimizer.param_to_step_map[param] is optimizer.state[param]["step"]
-    assert optimizer.param_to_step_map[param].device.type == runtime.device.type
-    assert optimizer.param_to_step_map[param].item() == 7
+    assert optimizer.state[param]["step"].device.type == runtime.device.type
+    assert optimizer.state[param]["step"].item() == 7
+    param.grad = torch.ones_like(param)
+    bound = bind_parameters(optimizer._active_parameters(), optimizer.state)
+    assert bound[0].step is optimizer.state[param]["step"]
 
 
 def test_qk_clip_pauses_collection_and_keeps_statistics(runtime):

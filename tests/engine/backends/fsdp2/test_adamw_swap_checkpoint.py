@@ -81,10 +81,8 @@ def test_state_dict_exposes_standard_adamw_format():
 
     # The serialized tensors alias the live swap buffers (in-place loaders
     # write straight into them).
-    param = params[0]
-    assert entry["step"] is optimizer.param_to_step_map[param]
-    assert entry["exp_avg"] is optimizer.param_to_cpu_states_map[param]["exp_avg"]
-    assert entry["exp_avg_sq"] is optimizer.param_to_cpu_states_map[param]["exp_avg_sq"]
+    for key, tensor in entry.items():
+        assert tensor is optimizer.state[params[0]][key]
 
 
 @requires_optimizer_step
@@ -95,7 +93,7 @@ def test_state_dict_round_trip_restores_swap_state():
     saved = trained.state_dict()
 
     resumed, resumed_params = _fresh_optimizer()
-    buffer_ptr = resumed.param_to_cpu_states_map[resumed_params[0]]["exp_avg"].data_ptr()
+    buffers = dict(resumed.state[resumed_params[0]])
 
     # A real resume restores the model weights from the same checkpoint
     # before the optimizer state arrives.
@@ -105,22 +103,12 @@ def test_state_dict_round_trip_restores_swap_state():
     resumed.load_state_dict(saved)
 
     # Loading copies into the existing buffers instead of adopting new ones.
-    assert (
-        resumed.param_to_cpu_states_map[resumed_params[0]]["exp_avg"].data_ptr()
-        == buffer_ptr
-    )
+    for key, tensor in buffers.items():
+        assert resumed.state[resumed_params[0]][key] is tensor
     for trained_param, resumed_param in zip(trained_params, resumed_params):
         torch.testing.assert_close(
-            resumed.param_to_step_map[resumed_param],
-            trained.param_to_step_map[trained_param],
+            resumed.state[resumed_param], trained.state[trained_param], rtol=0, atol=0
         )
-        for key in resumed.state_keys:
-            torch.testing.assert_close(
-                resumed.param_to_cpu_states_map[resumed_param][key],
-                trained.param_to_cpu_states_map[trained_param][key],
-                rtol=0,
-                atol=0,
-            )
 
     # Continuation equivalence: identical gradients drive identical updates.
     generator = torch.Generator().manual_seed(99)
@@ -135,8 +123,7 @@ def test_state_dict_round_trip_restores_swap_state():
     for trained_param, resumed_param in zip(trained_params, resumed_params):
         torch.testing.assert_close(resumed_param, trained_param, rtol=0, atol=0)
         torch.testing.assert_close(
-            resumed.param_to_step_map[resumed_param],
-            trained.param_to_step_map[trained_param],
+            resumed.state[resumed_param], trained.state[trained_param], rtol=0, atol=0
         )
 
 
@@ -184,7 +171,7 @@ def test_state_dict_is_repeatable_and_does_not_mutate_runtime_state():
 
     assert len(calls) == 4 * len(params)
     for param_id, param in zip(ids, params):
-        live_state = optimizer.param_to_cpu_states_map[param]
+        live_state = optimizer.state[param]
         assert first["state"][param_id]["step"] is live_state["step"]
         assert second["state"][param_id]["step"] is live_state["step"]
         for key in optimizer.state_keys:
@@ -249,19 +236,14 @@ def test_load_state_dict_refreshes_hyperparameters():
 def test_load_state_dict_with_empty_state_keeps_buffers():
     optimizer, params = _fresh_optimizer()
     _step_all(optimizer, params, seed=3)
-    before = {
-        param: optimizer.param_to_cpu_states_map[param]["exp_avg"].clone()
-        for param in params
-    }
+    before = {param: optimizer.state[param]["exp_avg"].clone() for param in params}
 
     optimizer.load_state_dict(
         {"state": {}, "param_groups": optimizer.state_dict()["param_groups"]}
     )
 
     for param in params:
-        torch.testing.assert_close(
-            optimizer.param_to_cpu_states_map[param]["exp_avg"], before[param]
-        )
+        torch.testing.assert_close(optimizer.state[param]["exp_avg"], before[param])
 
 
 def test_load_state_dict_ignores_unknown_state_entries():
@@ -274,25 +256,25 @@ def test_load_state_dict_ignores_unknown_state_entries():
 
     optimizer.load_state_dict(saved)  # must not raise
 
-    assert "max_exp_avg_sq" not in optimizer.param_to_cpu_states_map[params[0]]
+    assert "max_exp_avg_sq" not in optimizer.state[params[0]]
 
 
-@requires_optimizer_step
 def test_load_state_dict_accepts_python_step():
     optimizer, params = _fresh_optimizer()
+    step = optimizer.state[params[0]]["step"]
     saved = copy.deepcopy(optimizer.state_dict())
     pid = saved["param_groups"][0]["params"][0]
     saved["state"][pid]["step"] = 7
 
     optimizer.load_state_dict(saved)
 
-    assert optimizer.param_to_step_map[params[0]].item() == 7
-    assert optimizer.state[params[0]]["step"] is optimizer.param_to_step_map[params[0]]
+    assert optimizer.state[params[0]]["step"] is step
+    assert step.item() == 7
 
 
 @pytest.mark.parametrize("key", ["step", "exp_avg"])
 def test_load_state_dict_rejects_mismatched_state_shape(key):
-    optimizer, params = _fresh_optimizer()
+    optimizer, _ = _fresh_optimizer()
     saved = copy.deepcopy(optimizer.state_dict())
     pid = saved["param_groups"][0]["params"][0]
 

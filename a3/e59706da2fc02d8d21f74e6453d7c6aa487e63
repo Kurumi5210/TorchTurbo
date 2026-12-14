@@ -1,0 +1,43 @@
+src/torchturbo/models/qwen4_exp/model.py
+  s_32670eb476da4b::t_b1ab3a536f5e84 278,294,300-306
+  s_32670eb476da4b::t_434da9632ab959 11-12,14-15,33,236,259-277,279-293,295-299
+  s_32670eb476da4b::t_edd8e9858757b3 307-309
+  s_32670eb476da4b::t_8a96c93d5bfcb0 310
+tests/models/qwen4_exp/test_mtp.py
+  s_32670eb476da4b::t_8ff5062671fa04 12,56-68
+  s_04219f4cc70f2b::t_ad73ba0ea8079b 69-70
+src/torchturbo/models/qwen4_exp/modeling_qwen4_exp.py
+  s_32670eb476da4b::t_b1ab3a536f5e84 2599-2601,2606
+  s_32670eb476da4b::t_434da9632ab959 2603-2605,2607-2609,2612-2613
+  s_32670eb476da4b::t_edd8e9858757b3 2610-2611
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a3e59706da2fc02d8d21f74e6453d7c6aa487e63",
+  "prompts": {},
+  "sessions": {
+    "s_04219f4cc70f2b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26106-09fd-77d3-abce-1c4fd43e61f6",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    },
+    "s_32670eb476da4b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a264a3-849a-7ff1-b2c7-64480b9b9f23",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_434da9632ab959": 18,
+    "t_8ff5062671fa04": 18,
+    "t_b1ab3a536f5e84": 18,
+    "t_edd8e9858757b3": 18
+  }
+}

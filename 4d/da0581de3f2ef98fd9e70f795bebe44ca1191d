@@ -1,0 +1,28 @@
+src/torchturbo/engine/backends/fsdp2/backend.py
+  s_42fc6fa6e05d87::t_3490a588edf30c 120-124,1116-1129,1131-1132
+  s_42fc6fa6e05d87::t_edaa23a506f1d3 4,125-129,1110,1134-1135,1138-1141,1639,1765,1998-2002
+tests/models/kimi_k25/test_chunked_loss_contract.py
+  s_42fc6fa6e05d87::t_edaa23a506f1d3 56-57
+tests/models/bailing_hybrid/test_chunked_loss_contract.py
+  s_42fc6fa6e05d87::t_edaa23a506f1d3 60-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "4dda0581de3f2ef98fd9e70f795bebe44ca1191d",
+  "prompts": {},
+  "sessions": {
+    "s_42fc6fa6e05d87": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273e9-37d4-72e2-8cc8-eba0c5311eef",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_3490a588edf30c": 9,
+    "t_edaa23a506f1d3": 9
+  }
+}

@@ -1,0 +1,137 @@
+src/torchturbo/models/qwen4_exp/modeling_qwen4_exp.py
+  s_304908b024f30e::t_c40e1562e84957 2526
+  s_8a9c8df3df0193::t_b8719806429a10 2700
+  s_eb0c9fa2d16825::t_6c3e83241159d2 24,67-68,1353-1378,1463,1483,1499-1502,1511-1518,1539,1593-1608,1611,1614,2423,2487-2491,2501-2504,2538-2539,2545-2558,2658,2669-2670
+  s_eb0c9fa2d16825::t_2b1847d4529dd2 53,1380,1384-1391,1393-1394,1399-1400,1402-1423,1427,1429-1432,1434-1435,1437-1446
+  s_bffddd5b6f6f8b::t_57795efafd4c96 1461-1462,1498,1509-1510,1613,2422,2500,2511
+  s_eb0c9fa2d16825::t_0aed33db499a37 1379,1381-1383,1392,1395-1398,1401,1424-1426,1428,1433,1436,1447-1450,1504,2668
+  s_eb0c9fa2d16825::t_e96d71520dab79 2492
+tests/models/qwen4_exp/test_multimodal.py
+  s_eb0c9fa2d16825::t_5d8089c9d503d8 42,44,64,97,106-107
+src/torchturbo/models/qwen4_exp/model.py
+  s_eb0c9fa2d16825::t_5a9efb73a3f4c6 21
+  s_eb0c9fa2d16825::t_17dcc496c46d35 4,28,168,175,188-191,291
+  s_bffddd5b6f6f8b::t_9d7ddca1825937 192
+  s_eb0c9fa2d16825::t_da98271889aae8 49-52,167,235-241,288-289
+  s_eb0c9fa2d16825::t_4a9025098ee781 290
+src/torchturbo/models/qwen4_exp/configuration_qwen4_exp.py
+  s_328975f998e5c5::t_2edcf9129da628 135-136,311-320
+src/torchturbo/models/qwen4_exp/parallel_plan.py
+  s_328975f998e5c5::t_fffa3a9828997d 71-78
+tests/models/qwen4_exp/test_parallel_plan.py
+  s_eb0c9fa2d16825::t_5d8089c9d503d8 31-35,37-38
+src/torchturbo/models/qwen4_exp/mfu.py
+  s_328975f998e5c5::t_ed9e3b6d9a98db 86,96-111,144
+tests/models/qwen4_exp/test_multimodal_distributed.py
+  s_eb0c9fa2d16825::t_0f0529ebcc87c7 108-110,202-206
+  s_eb0c9fa2d16825::t_5d8089c9d503d8 31,57,62,64,101-104,185-186,194-195,242-243,269,271,275
+tests/models/qwen4_exp/test_model.py
+  s_eb0c9fa2d16825::t_0f0529ebcc87c7 596-603
+tests/models/qwen4_exp/test_mtp.py
+  s_328975f998e5c5::t_4c2f4237ecd859 1-3,5-8,12,14,16-18,21-44,85-86,91-92
+  s_eb0c9fa2d16825::t_3648c6f7dbabc2 53-74,139-140,143-149
+  s_32670eb476da4b::t_370e15f6e4aff7 87
+  s_eb0c9fa2d16825::t_f43cce7b9c9f21 11,13,75,77-78,88-90,107-130,178,194,203,205-215,217-223
+  s_32670eb476da4b::t_a73ff091422474 9
+  s_bffddd5b6f6f8b::t_8da2f43482fba9 93-106
+  s_eb0c9fa2d16825::t_5a9efb73a3f4c6 179,184,189
+  s_eb0c9fa2d16825::t_30d68a3cdfc333 175,198-202,204
+  s_eb0c9fa2d16825::t_0f0529ebcc87c7 80-84
+  s_04219f4cc70f2b::t_ad73ba0ea8079b 79
+  s_32670eb476da4b::t_8ff5062671fa04 10,76
+  s_d5e46e8a94a385::t_e28a252aafde9c 45-52
+  s_eb0c9fa2d16825::t_56b674ae9797ec 4,174,180-183,185-188,190-193,195-197
+  s_eb0c9fa2d16825::t_a38a6f7a30fa13 15,19-20,131-138,141-142,150-173,176-177
+  s_eb0c9fa2d16825::t_94dab6b6e4eadc 216,224-268
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b044a3006e00a0139cee00508780882acb152725",
+  "prompts": {},
+  "sessions": {
+    "s_04219f4cc70f2b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a26106-09fd-77d3-abce-1c4fd43e61f6",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    },
+    "s_304908b024f30e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273e9-0960-7e33-b529-a082629f6ecb",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    },
+    "s_32670eb476da4b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a264a3-849a-7ff1-b2c7-64480b9b9f23",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": null
+    },
+    "s_328975f998e5c5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23637-cf16-71f1-89f5-1c7e28053984",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    },
+    "s_8a9c8df3df0193": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f27-8a9d-70a3-bb18-78a437244af1",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": null
+    },
+    "s_bffddd5b6f6f8b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2788e-acdd-7862-846e-bb59e0c316e8",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": null
+    },
+    "s_d5e46e8a94a385": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a259b7-843f-73c1-86d0-1ad25af7249e",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": null
+    },
+    "s_eb0c9fa2d16825": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27469-376f-7253-ab69-a8461e401c4a",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_0aed33db499a37": 24,
+    "t_0f0529ebcc87c7": 48,
+    "t_17dcc496c46d35": 24,
+    "t_2b1847d4529dd2": 36,
+    "t_3648c6f7dbabc2": 36,
+    "t_56b674ae9797ec": 24,
+    "t_57795efafd4c96": 10,
+    "t_5a9efb73a3f4c6": 30,
+    "t_5d8089c9d503d8": 24,
+    "t_6c3e83241159d2": 47,
+    "t_8da2f43482fba9": 10,
+    "t_9d7ddca1825937": 10,
+    "t_a38a6f7a30fa13": 20,
+    "t_b8719806429a10": 5,
+    "t_da98271889aae8": 47,
+    "t_e28a252aafde9c": 25,
+    "t_f43cce7b9c9f21": 24
+  }
+}

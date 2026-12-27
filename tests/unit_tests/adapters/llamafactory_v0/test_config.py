@@ -184,13 +184,17 @@ def test_lf_optimizer_hyperparameters_do_not_configure_muon():
     assert cfg.optimizer.muon.weight_decay is None
 
 
-def test_muon_config_comes_from_torchturbo_yaml(tmp_path):
+def test_muon_and_optimizer_offload_config_come_from_torchturbo_yaml(tmp_path):
     from torchturbo.adapters.llamafactory_v0.utils import build_config_from_lf_args
     from torchturbo.engine.args import TorchTurboArgs
 
     config_path = tmp_path / "muon.yaml"
     config_path.write_text(
         """engine_config:
+  backend_config:
+    cpu_offload:
+      enabled: true
+      mode: optimizer
   optimizer:
     name: muon
     muon:
@@ -202,7 +206,7 @@ def test_muon_config_comes_from_torchturbo_yaml(tmp_path):
         encoding="utf-8",
     )
     training_args = _training_args(
-        fsdp=[],
+        fsdp=["full_shard"],
         fsdp_config={},
         gradient_checkpointing=True,
         learning_rate=0.002,
@@ -221,6 +225,10 @@ def test_muon_config_comes_from_torchturbo_yaml(tmp_path):
     assert cfg.optimizer.muon.weight_decay == 0.2
     assert cfg.optimizer.muon.adamw_betas == (0.7, 0.9)
     assert cfg.optimizer.muon.adamw_eps == 1e-5
+    offload = cfg.backend_config.cpu_offload
+    assert offload.enabled is True
+    assert offload.mode.value == "optimizer"
+    assert offload.optimizer_memory_fraction is None
 
 
 def test_build_config_cli_prefetch_ignores_lf_yaml_prefetch():

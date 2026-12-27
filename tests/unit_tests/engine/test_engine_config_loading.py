@@ -612,6 +612,7 @@ mtp:
 
     assert cfg.backend_config.cpu_offload.enabled is True
     assert cfg.backend_config.cpu_offload.mode.value == "full"
+    assert cfg.backend_config.cpu_offload.optimizer_memory_fraction is None
     assert cfg.backend_config.prefetch_strategy.value == "auto"
     assert cfg.diffusion.cap_lambda == 2.0
     assert cfg.diffusion.bd_mask_low == 0.3
@@ -665,7 +666,7 @@ def test_yaml_cpu_offload_parses_string_enabled(tmp_path, enabled):
     offload = cfg.backend_config.cpu_offload
     assert offload.enabled is (enabled == "true")
     assert offload.mode.value == ("optimizer" if enabled == "true" else "full")
-    assert offload.optimizer_memory_fraction == (0.5 if enabled == "true" else 0.8)
+    assert offload.optimizer_memory_fraction == (0.5 if enabled == "true" else None)
 
 
 @pytest.mark.parametrize("enabled", [None, "true", "false"])

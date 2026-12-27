@@ -318,7 +318,7 @@ def test_engine_config_parses_structured_cpu_offload():
     )
 
 
-def test_cpu_offload_workspace_only_applies_to_optimizer_mode():
+def test_cpu_offload_workspace_fractions():
     from torchturbo.engine import CPUOffloadConfig
 
     workspace_config = CPUOffloadConfig(
@@ -328,14 +328,16 @@ def test_cpu_offload_workspace_only_applies_to_optimizer_mode():
     )
     assert workspace_config.enabled is True
     assert workspace_config.mode.value == "optimizer"
-    assert workspace_config.optimizer_memory_fraction > 0
+    assert workspace_config.optimizer_memory_fraction == 0.5
 
     no_device_staging = CPUOffloadConfig(
-        enabled=True,
-        mode="optimizer", optimizer_memory_fraction=0
+        enabled=True, mode="optimizer", optimizer_memory_fraction=0
     )
     assert no_device_staging.optimizer_memory_fraction == 0
-    assert CPUOffloadConfig(enabled=True).mode.value == "full"
+
+    default = CPUOffloadConfig(enabled=True)
+    assert default.mode.value == "full"
+    assert default.optimizer_memory_fraction is None
 
 
 @pytest.mark.parametrize("fraction", [-0.1, 1.1])
@@ -364,13 +366,15 @@ def test_disabled_cpu_offload_ignores_mode_and_memory_fraction():
 
     assert config.enabled is False
     assert config.mode.value == "full"
-    assert config.optimizer_memory_fraction == 0.8
+    assert config.optimizer_memory_fraction is None
 
 
 def test_cpu_offload_config_defaults_to_unspecified():
     from torchturbo.engine import CPUOffloadConfig
 
-    assert CPUOffloadConfig().enabled is None
+    config = CPUOffloadConfig()
+    assert config.enabled is None
+    assert config.optimizer_memory_fraction is None
 
 
 @pytest.mark.parametrize(

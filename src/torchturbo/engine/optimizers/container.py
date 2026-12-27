@@ -78,6 +78,7 @@ class OptimizersContainer(Optimizer):
             name: optimizers_by_name[name] for name in expected_names
         }
         self.optimizers = list(self.optimizers_by_name.values())
+        self._step_failed = False
 
         expected_fqn_by_param_id = {}
         expected_optimizer_by_param_id = {
@@ -188,10 +189,18 @@ class OptimizersContainer(Optimizer):
         super().add_param_group(param_group)
 
     def step(self, closure: Callable[[], float] | None = None) -> float | None:
+        if self._step_failed:
+            raise RuntimeError(
+                "OptimizersContainer cannot retry after a partial optimizer update "
+                "failed; reload model and optimizer state from a checkpoint and "
+                "recreate the optimizer"
+            )
         if closure is not None:
             raise ValueError("OptimizersContainer does not support closures")
         for optimizer in self.optimizers:
             optimizer.step()
+            self._step_failed = True
+        self._step_failed = False
         return None
 
     def zero_grad(self, set_to_none: bool = True) -> None:

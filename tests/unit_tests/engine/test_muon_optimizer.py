@@ -2664,6 +2664,31 @@ def _two_optimizer_container(*, sgd_kwargs, adamw_kwargs):
     )
 
 
+@pytest.mark.parametrize("failed_child", [0, 1])
+def test_optimizers_container_rejects_retry_only_after_partial_update(
+    monkeypatch, failed_child
+):
+    container = _two_optimizer_container(sgd_kwargs={}, adamw_kwargs={})
+    param = container.param_groups[0]["params"][0]
+    param.grad = torch.ones_like(param)
+    expected = param.detach().clone() - container.param_groups[0]["lr"]
+
+    def fail_step():
+        raise RuntimeError("child step failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(container.optimizers[failed_child], "step", fail_step)
+        with pytest.raises(RuntimeError, match="child step failed"):
+            container.step()
+
+    if failed_child == 0:
+        container.step()
+    else:
+        with pytest.raises(RuntimeError, match="cannot retry after a partial"):
+            container.step()
+    torch.testing.assert_close(param, expected)
+
+
 def test_optimizers_container_defaults_keep_only_options_children_agree_on():
     container = _two_optimizer_container(
         sgd_kwargs={"lr": 0.3, "weight_decay": 0.01, "momentum": 0.9},
@@ -4064,7 +4089,10 @@ def test_muon_workspace_required_bytes_counts_buffers_and_temporaries():
     assert required == allocated + newton_schulz_bytes + staging_bytes
 
 
-def test_muon_offloaded_workspace_budget_counts_allocator_cache(monkeypatch):
+@pytest.mark.parametrize("fraction, desc", [(None, "<default 0.8>"), (0.5, "0.5")])
+def test_muon_offloaded_workspace_budget_counts_allocator_cache(
+    monkeypatch, fraction, desc
+):
     from torchturbo.engine.backends.fsdp2.optimizers.muon import (
         FSDPDistributedMuon,
         _MuonWorkspace,
@@ -4096,7 +4124,7 @@ def test_muon_offloaded_workspace_budget_counts_allocator_cache(monkeypatch):
     buckets = _workspace_test_buckets()
     optimizer = object.__new__(FSDPDistributedMuon)
     optimizer._offload = CPUOffloadConfig(
-        enabled=True, mode="optimizer", optimizer_memory_fraction=0.5
+        enabled=True, mode="optimizer", optimizer_memory_fraction=fraction
     )
     optimizer._device_runtime = runtime
     optimizer._workspace = _MuonWorkspace(CpuRuntime(), overlap_comm_compute=False)
@@ -4118,7 +4146,7 @@ def test_muon_offloaded_workspace_budget_counts_allocator_cache(monkeypatch):
     runtime.free, runtime.cached = required, 0
     with pytest.raises(RuntimeError, match="before any update") as failure:
         optimizer._acquire_workspace()
-    assert "optimizer_memory_fraction=0.5" in str(failure.value.__cause__)
+    assert f"optimizer_memory_fraction={desc} allows" in str(failure.value.__cause__)
     assert not optimizer._workspace.configured
     assert not optimizer._workspace.slots
 

@@ -56,9 +56,11 @@ engine_config:
       enabled: false
       # "optimizer" keeps parameters on device; "full" also offloads FSDP parameters
       mode: optimizer
-      # Fraction of free device memory for AdamWSwap/Muon workspaces
-      # Zero selects CPU updates, including CPU Newton-Schulz and exchange for Muon
-      optimizer_memory_fraction: 0.8
+      # If omitted, AdamWSwap autotunes up to 90% of free and cached device
+      # memory and Muon defaults to 0.8.
+      # A positive fraction fixes AdamWSwap to one slot and caps Muon's workspace.
+      # Zero selects CPU updates, including Newton-Schulz and exchange for Muon.
+      # optimizer_memory_fraction: 0.8
 
   # Process runtime settings.
   runtime:

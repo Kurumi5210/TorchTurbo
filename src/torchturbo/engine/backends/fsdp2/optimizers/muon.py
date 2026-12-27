@@ -1334,7 +1334,8 @@ class FSDPDistributedMuon(Optimizer):
         runtime = self._device_runtime
         free, _ = runtime.memory_info()
         cached = runtime.memory_reserved() - runtime.memory_allocated()
-        fraction = self._offload.optimizer_memory_fraction
+        configured = self._offload.optimizer_memory_fraction
+        fraction = 0.8 if configured is None else configured
         budget = int((free + cached) * fraction)
         required = self._workspace.required_bytes(self._compiled_buckets)
         if required <= budget:
@@ -1343,9 +1344,10 @@ class FSDPDistributedMuon(Optimizer):
             self._bound_parameters,
             key=lambda item: math.prod(item.global_compute_shape),
         )
+        fraction_desc = f"<default {fraction}>" if configured is None else str(fraction)
         return RuntimeError(
             f"Muon workspace requires {required} bytes, but "
-            f"optimizer_memory_fraction={fraction} allows {budget} bytes; "
+            f"optimizer_memory_fraction={fraction_desc} allows {budget} bytes; "
             f"largest parameter={largest.fqn!r}"
         )
 

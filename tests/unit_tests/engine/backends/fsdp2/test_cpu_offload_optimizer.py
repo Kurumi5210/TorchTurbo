@@ -3,6 +3,7 @@
 import os
 import sys
 import types
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("TORCH_TURBO_DISABLE", "1")
 
@@ -13,24 +14,33 @@ if "grouped_gemm" not in sys.modules:  # pragma: no cover - env shim
 
 import pytest
 import torch
-import torch.distributed as dist
 
 from torchturbo.engine.backends.fsdp2.config import (
     CPUOffloadConfig,
     FSDPConfig,
 )
 from torchturbo.engine.backends.fsdp2.backend import FSDP2Backend
-from torchturbo.engine.backends.fsdp2.optimizers.adamw import (
-    AdamWSwap,
-    DeviceWorkspace,
-)
+from torchturbo.engine.backends.fsdp2.optimizers import AdamWSwap, adamw
 from torchturbo.engine.optimizers import OptimizerClassPlan
 from torchturbo.runtime import TurboDevice
 from torchturbo.runtime.cpu import CpuRuntime
 
 
 class SyncRuntime(CpuRuntime):
-    """Plain CPU runtime for exercising host-side control flow."""
+    """Exercise device workspaces synchronously on CPU tensors."""
+
+    turbo_device = TurboDevice.CUDA
+    device = torch.device("cpu")
+    free = 100
+
+    def memory_info(self):
+        return self.free, 1024
+
+    def memory_reserved(self):
+        return 0
+
+    def memory_allocated(self):
+        return 0
 
 
 # torch mis-dispatches CPU work to the MPS backend on MPS builds without
@@ -58,27 +68,28 @@ def _offload_adamw(param_groups, optimizer_memory_fraction=0.8, **kwargs):
 def _clone_groups(params):
     return [
         {"params": [params[0], params[1]], "lr": 2e-3, "weight_decay": 0.1},
-        {"params": [params[2]], "lr": 5e-4, "weight_decay": 0.0},
+        {"params": params[2:], "lr": 5e-4, "weight_decay": 0.0},
     ]
 
 
 @requires_cpu_fused_adamw
-def test_cpu_offload_adamw_matches_adamw(monkeypatch):
-    def _workspace_init(self, _runtime, _fraction):
-        self._storage = torch.empty(1024, dtype=torch.uint8)
-
-    monkeypatch.setattr(DeviceWorkspace, "__init__", _workspace_init)
+@pytest.mark.parametrize("fraction", [0, 0.8, None], ids=["host", "fixed", "auto"])
+def test_cpu_offload_adamw_matches_adamw(fraction):
     torch.manual_seed(7)
     reference_params = [
         torch.nn.Parameter(torch.randn(3, 4)),
         torch.nn.Parameter(torch.randn(5)),
         torch.nn.Parameter(torch.randn(2, 3)),
+        torch.nn.Parameter(torch.empty(0)),
     ]
     offloaded_params = [
         torch.nn.Parameter(param.detach().clone()) for param in reference_params
     ]
     reference = torch.optim.AdamW(_clone_groups(reference_params), fused=True)
-    offload = _offload_adamw(_clone_groups(offloaded_params))
+    offload = _offload_adamw(_clone_groups(offloaded_params), fraction)
+    if fraction is None:
+        # Exercise both chunked and full updates during the first autotune.
+        offload.device_runtime.free = 180
     offload.load_state_dict(offload.state_dict())
     reference_scheduler = torch.optim.lr_scheduler.StepLR(reference, step_size=1, gamma=0.8)
     offload_scheduler = torch.optim.lr_scheduler.StepLR(offload, step_size=1, gamma=0.8)
@@ -96,6 +107,7 @@ def test_cpu_offload_adamw_matches_adamw(monkeypatch):
         reference.step()
         offload.step()
         assert offload.workspace is None
+        assert (offload._tuned_workspace_plan is not None) == (fraction is None)
         reference_scheduler.step()
         offload_scheduler.step()
 
@@ -166,19 +178,19 @@ def test_host_update_adamw_matches_adamw():
     assert set(cpu_update.state) == set(cpu_params)
 
 
-@requires_cpu_fused_adamw
 def test_step_on_device_requires_workspace():
     params = [torch.nn.Parameter(torch.ones(4))]
-    optimizer = _offload_adamw(params)
+    optimizer = AdamWSwap(params, device_runtime=CpuRuntime())
     params[0].grad = torch.ones_like(params[0])
 
     with pytest.raises(RuntimeError, match="workspace is unavailable"):
         optimizer.step()
 
+    assert optimizer.state[params[0]]["step"].item() == 0
+
 
 def test_device_workspace_views_share_temporary_storage():
-    workspace = DeviceWorkspace.__new__(DeviceWorkspace)
-    workspace._storage = torch.empty(256, dtype=torch.uint8)
+    workspace = adamw.DeviceWorkspace(SyncRuntime(), capacity_bytes=256)
     tensor = torch.zeros(4)
 
     view = workspace.view_like(0, tensor)
@@ -187,125 +199,118 @@ def test_device_workspace_views_share_temporary_storage():
 
 
 def test_device_workspace_skips_cpu_runtime():
-    assert not DeviceWorkspace(SyncRuntime(), memory_fraction=0.5).is_available
+    assert not adamw.DeviceWorkspace(CpuRuntime(), capacity_bytes=32).is_available
 
 
 def test_device_workspace_raises_when_capacity_insufficient():
     runtime = types.SimpleNamespace(
         turbo_device=TurboDevice.NPU,
         device=torch.device("meta"),
-        memory_info=lambda: (10, 1000),
     )
     with pytest.raises(RuntimeError, match="too small"):
-        DeviceWorkspace(runtime, memory_fraction=0.5)
+        adamw.DeviceWorkspace(runtime, capacity_bytes=10)
 
 
-def test_device_workspace_synchronizes_capacity_across_ranks(monkeypatch):
-    runtime = types.SimpleNamespace(
-        turbo_device=TurboDevice.NPU,
-        device=torch.device("cpu"),
-        memory_info=lambda: (100, 1000),
+def test_empty_grad_counts_as_a_step_without_tuning():
+    runtime = SyncRuntime()
+    runtime.free = 0
+    param = torch.nn.Parameter(torch.empty(0))
+    optimizer = AdamWSwap([param], device_runtime=runtime)
+
+    optimizer.step()
+    assert optimizer.state[param]["step"].item() == 0
+    param.grad = torch.empty_like(param)
+    optimizer.step()
+    assert optimizer.state[param]["step"].item() == 1
+    assert optimizer._tuned_workspace_plan is None
+
+
+def test_host_failure_blocks_retries_only_after_mutation(monkeypatch):
+    param = torch.nn.Parameter(torch.ones(4))
+    param.grad = torch.ones_like(param)
+    optimizer = AdamWSwap(
+        [param], device_runtime=CpuRuntime(), optimizer_memory_fraction=0
     )
+    with patch("torch.empty_like", side_effect=torch.OutOfMemoryError):
+        with pytest.raises(torch.OutOfMemoryError):
+            optimizer.step()
+    assert optimizer.state[param]["step"].item() == 0
 
-    def all_reduce(tensor, op, group):
-        assert op is dist.ReduceOp.MIN
-        tensor.fill_(32)
+    update = Mock(side_effect=RuntimeError("host update failed"))
+    monkeypatch.setattr(optimizer, "_run_adamw", update)
 
-    monkeypatch.setattr(dist, "is_available", lambda: True)
-    monkeypatch.setattr(dist, "is_initialized", lambda: True)
-    monkeypatch.setattr(dist, "all_reduce", all_reduce)
-
-    workspace = DeviceWorkspace(runtime, memory_fraction=0.8)
-
-    assert workspace.capacity_bytes == 32
+    with pytest.raises(RuntimeError, match="host update failed"):
+        optimizer.step()
+    with pytest.raises(RuntimeError, match="cannot retry"):
+        optimizer.step()
+    assert optimizer.state[param]["step"].item() == 1
+    update.assert_called_once()
 
 
-@requires_cpu_fused_adamw
-def test_workspace_capacity_error_includes_param_name():
-    params = [torch.nn.Parameter(torch.ones(8))]
-    optimizer = _offload_adamw(
-        params, param_names={params[0]: "model.layers.3.mlp.up_proj"}
+def test_auto_workspace_budget_includes_cached_memory(monkeypatch):
+    runtime = SyncRuntime()
+    monkeypatch.setattr(runtime, "memory_reserved", lambda: 240)
+    monkeypatch.setattr(runtime, "memory_allocated", lambda: 40)
+    optimizer = AdamWSwap([torch.nn.Parameter(torch.ones(5))], device_runtime=runtime)
+
+    # 90% of 100 free + 200 cached bytes, rounded down to a multiple of 32.
+    assert optimizer._workspace_budget() == 256
+
+
+def test_explicit_fraction_skips_tuning_and_raises_on_first_oom(monkeypatch):
+    runtime = SyncRuntime()
+    runtime.free = 320
+    param = torch.nn.Parameter(torch.ones(24))
+    param.grad = torch.ones_like(param)
+    optimizer = AdamWSwap(
+        [param], device_runtime=runtime, optimizer_memory_fraction=0.5
     )
-    workspace = DeviceWorkspace.__new__(DeviceWorkspace)
-    workspace._storage = torch.empty(16, dtype=torch.uint8)
-    optimizer.workspace = workspace
+    monkeypatch.setattr(optimizer, "_autotune_workspace", pytest.fail)
+    allocate = Mock(wraps=adamw.DeviceWorkspace, side_effect=torch.OutOfMemoryError)
+    monkeypatch.setattr(adamw, "DeviceWorkspace", allocate)
 
-    with pytest.raises(RuntimeError, match="model.layers.3.mlp.up_proj"):
-        optimizer._ensure_workspace_capacity([(params[0], {})])
-
-
-@requires_cpu_fused_adamw
-def test_workspace_capacity_failure_is_synchronized(monkeypatch):
-    params = [torch.nn.Parameter(torch.ones(4))]
-    optimizer = _offload_adamw(
-        params, param_names={params[0]: "model.layers.3.mlp.up_proj"}
-    )
-    workspace = DeviceWorkspace.__new__(DeviceWorkspace)
-    workspace._storage = torch.empty(128, dtype=torch.uint8)
-    optimizer.workspace = workspace
-
-    def all_reduce(tensor, op, group):
-        assert op is dist.ReduceOp.MIN
-        tensor.fill_(0)
-
-    monkeypatch.setattr(dist, "is_available", lambda: True)
-    monkeypatch.setattr(dist, "is_initialized", lambda: True)
-    monkeypatch.setattr(dist, "all_reduce", all_reduce)
-
-    with pytest.raises(RuntimeError, match="failed on another rank"):
-        optimizer._ensure_workspace_capacity([(params[0], {})])
+    with pytest.raises(torch.OutOfMemoryError):
+        optimizer.step()
+    allocate.assert_called_once_with(runtime, 160)
+    assert optimizer._tuned_workspace_plan is None
+    assert optimizer.state[param]["step"].item() == 0
 
 
-@requires_cpu_fused_adamw
-def test_workspace_stages_multiple_batches_when_each_state_pair_fits():
-    params = [torch.nn.Parameter(torch.ones(4)) for _ in range(5)]
-    optimizer = _offload_adamw(params)
-    workspace = DeviceWorkspace.__new__(DeviceWorkspace)
-    workspace._storage = torch.empty(128, dtype=torch.uint8)
-    optimizer.workspace = workspace
-    params_with_groups = [(param, {}) for param in params]
+def test_insufficient_workspace_budget_leaves_state_unchanged():
+    runtime = SyncRuntime()
+    runtime.free = 35
+    param = torch.nn.Parameter(torch.ones(16))
+    param.grad = torch.ones_like(param)
+    optimizer = AdamWSwap([param], device_runtime=runtime)
 
-    optimizer._ensure_workspace_capacity(params_with_groups)
-    entries, next_index = optimizer._stage_workspace_batch(params_with_groups, 0)
-    assert len(entries) == 4
-    assert next_index == 4
-
-    entries, next_index = optimizer._stage_workspace_batch(
-        params_with_groups, next_index
-    )
-    assert len(entries) == 1
-    assert next_index == 5
+    with pytest.raises(RuntimeError, match="too small"):
+        optimizer.step()
+    assert optimizer.state[param]["step"].item() == 0
+    assert optimizer._tuned_workspace_plan is None
+    torch.testing.assert_close(param, torch.ones_like(param))
 
 
 @requires_cpu_fused_adamw
 def test_workspace_adamw_matches_adamw(monkeypatch):
-    def _workspace_init(self, _runtime, _fraction):
-        self._storage = torch.empty(512, dtype=torch.uint8)
-
-    monkeypatch.setattr(DeviceWorkspace, "__init__", _workspace_init)
     torch.manual_seed(13)
-    reference_param = torch.nn.Parameter(torch.randn(4, 3))
+    # Whole SIMD vectors avoid rounding differences in fused AdamW's scalar tail.
+    reference_param = torch.nn.Parameter(torch.randn(16, 3))
     workspace_param = torch.nn.Parameter(reference_param.detach().clone())
     reference = torch.optim.AdamW([reference_param], fused=True)
     workspace_update = _offload_adamw([workspace_param])
+    allocate = Mock(wraps=adamw.DeviceWorkspace)
+    monkeypatch.setattr(adamw, "DeviceWorkspace", allocate)
 
     assert workspace_update.workspace is None
 
-    for _ in range(3):
+    for free, expected in [(320, 256), (160, 128), (512, 384)]:
+        workspace_update.device_runtime.free = free
         grad = torch.randn_like(reference_param)
         reference_param.grad = grad
         workspace_param.grad = grad.clone()
         reference.step()
-        assert workspace_update._acquire_workspace() is not None
-        entries, next_index = workspace_update._stage_workspace_batch(
-            [(workspace_param, workspace_update.param_groups[0])], 0
-        )
-        assert next_index == 1
-        assert (
-            entries[0][2]["exp_avg"].untyped_storage().data_ptr()
-            == workspace_update.workspace._storage.data_ptr()
-        )
         workspace_update.step()
+        allocate.assert_called_with(workspace_update.device_runtime, expected)
         assert workspace_update.workspace is None
         reference.zero_grad()
         workspace_update.zero_grad()
@@ -340,13 +345,14 @@ def test_prepare_optimizer_rejects_unsupported_optimizer():
         backend.prepare_optimizer(plan)
 
 
-@requires_cpu_fused_adamw
-def test_prepare_optimizer_builds_adamw_swap():
+@pytest.mark.parametrize("fraction", [None, 0.8])
+def test_prepare_optimizer_builds_adamw_swap(fraction):
     backend = FSDP2Backend.__new__(FSDP2Backend)
     backend.fsdp_config = FSDPConfig(
         cpu_offload=CPUOffloadConfig(
             enabled=True,
             mode="optimizer",
+            optimizer_memory_fraction=fraction,
         )
     )
     backend._device_runtime = SyncRuntime()
@@ -361,6 +367,7 @@ def test_prepare_optimizer_builds_adamw_swap():
     optimizer = backend.prepare_optimizer(plan)
 
     assert isinstance(optimizer, AdamWSwap)
+    assert optimizer.optimizer_memory_fraction == fraction
     assert optimizer.defaults["fused"] is True
     assert optimizer.param_to_name_map[model.weight] == "weight"
     assert optimizer.param_to_name_map[model.bias] == "bias"

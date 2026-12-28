@@ -1,0 +1,71 @@
+tests/models/qwen4_exp/test_parallel_plan.py
+  s_22106bda57361d::t_c13730da8ae5e1 31-35,37-38,51-52
+tests/models/qwen4_exp/test_mtp.py
+  s_22106bda57361d::t_1752eb54cae5a7 338-340
+  s_22106bda57361d::t_e9758258af36a6 20-271,273,277-337,345,348,358,361,371,373,375,377,380,388-389,392,397,399,407-409,427,434,453,461
+  s_22106bda57361d::t_8a87109b175bf5 17-19
+  s_22106bda57361d::t_c65f99b5443cb3 272,274-276
+  s_22106bda57361d::t_918538afda68cd 14-16
+  s_22106bda57361d::t_d36253c3d7048d 341-344
+  s_22106bda57361d::t_1ee9f4bb124df5 346-347
+  s_22106bda57361d::t_d1b79b13bc755b 349-351,355-357
+  s_22106bda57361d::t_57a33a8ebfc64a 359-360
+  s_22106bda57361d::t_365a17880fb151 362-364,368-370
+  s_22106bda57361d::t_15b00fb2c83135 372
+  s_22106bda57361d::t_ee956cb8f07c8e 374
+  s_22106bda57361d::t_54e661ffaeb57a 376
+  s_22106bda57361d::t_3e859a81ac1467 378-379
+  s_22106bda57361d::t_dfd94dd01b16fa 381-383,385-387
+  s_22106bda57361d::t_6b34dfcddb847d 390-391
+  s_22106bda57361d::t_9b472fee585b45 393-396
+  s_22106bda57361d::t_4e50bbb15617d6 398
+  s_22106bda57361d::t_e1226c9c344781 400-402,404-406
+  s_22106bda57361d::t_a13dac212f3439 410-412,424-426
+  s_22106bda57361d::t_08b89c4726273b 428-433
+  s_22106bda57361d::t_81d452228d4f6a 435-437,450-452
+  s_22106bda57361d::t_bd4567b4dc0d5a 454-456,458-460
+  s_22106bda57361d::t_0c622c6610574e 462-464
+src/torchturbo/models/qwen4_exp/mfu.py
+  s_304908b024f30e::t_79c1c226157515 86,96-111,144
+src/torchturbo/models/qwen4_exp/modeling_qwen4_exp.py
+  s_22106bda57361d::t_848451a21eea23 24,1350-1406,1417,1469-1470,1542,1548,2426,2447,2458-2461,2466-2471,2474-2497,2598,2607-2623,2653,2696
+src/torchturbo/models/qwen4_exp/model.py
+  s_22106bda57361d::t_bc9f48546f2f8c 247-249
+  s_22106bda57361d::t_b31ec814bf5ef4 69,73
+  s_22106bda57361d::t_dc4b28a256a5df 18,22-26,33,63-68,70-72,74-95,180,201-202,209,222-246,342
+  s_22106bda57361d::t_08430de777c0c9 250-252
+src/torchturbo/models/qwen4_exp/configuration_qwen4_exp.py
+  s_304908b024f30e::t_72c7c137482cb8 135-136,311-320
+tests/models/qwen4_exp/test_multimodal_distributed.py
+  s_22106bda57361d::t_8f59e24e139969 31,57,62,64,98,101-102,180-181,189-190,232-233,259,261,265
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c363e5f9dc1c0cc5825f7057712af3ce0711cc04",
+  "prompts": {},
+  "sessions": {
+    "s_22106bda57361d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27e32-fe26-72d0-ac73-76250dee795f",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": null
+    },
+    "s_304908b024f30e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273e9-0960-7e33-b529-a082629f6ecb",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_b31ec814bf5ef4": 62,
+    "t_c65f99b5443cb3": 72,
+    "t_dc4b28a256a5df": 62,
+    "t_e9758258af36a6": 62
+  }
+}

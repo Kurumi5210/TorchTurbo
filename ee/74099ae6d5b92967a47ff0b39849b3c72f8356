@@ -1,0 +1,64 @@
+tests/unit_tests/engine/backends/fsdp2/test_cpu_offload_optimizer.py
+  s_6abb46b7ffff8a::t_f79939ab9101cc 173-183,185-187,193-196
+tests/unit_tests/engine/backends/fsdp2/test_adamw_workspace.py
+  s_6abb46b7ffff8a::t_f79939ab9101cc 187-201
+  s_6abb46b7ffff8a::t_5adde6fde88e53 184-186
+  s_6abb46b7ffff8a::t_9aea9616e848db 202-204
+src/torchturbo/engine/backends/fsdp2/optimizers/adamw.py
+  s_6abb46b7ffff8a::t_619ab82cf7ebc6 565-566
+  s_6abb46b7ffff8a::t_14bdd91483093c 421-440,442-448,450-473,475-506,508-546,548-562,564,568-570,572-573,575-595,597-622
+  s_6abb46b7ffff8a::t_c6b6593c142b87 563,571,574
+  s_6abb46b7ffff8a::t_33cf377f22776f 5-9,11,19,27,31-34,42,44,58,64-65,68-69,72-73,76-79,82-93,96-98,100-107,110-114,117-332,336-342,344-345,347-351,354-357,361-363,366-367,370-375,377,395-413,415,417-420,567,623-661,663-700,706-707,712-713,726,728-733,735-736,741-742,744-756,760-764,767-772,774-777,783-786
+tests/unit_tests/engine/backends/fsdp2/test_adamw_workspace_distributed.py
+  s_6abb46b7ffff8a::t_27bcdda9ebd103 48-50,52-101,103-114,117-122,124-143,147-266
+  s_6abb46b7ffff8a::t_02c4acb19d4343 47,51,102,115-116,123,144-146
+  s_6abb46b7ffff8a::t_750bc7546838e8 1-46,267-281
+scripts/runs/config_example.yaml
+  s_6abb46b7ffff8a::t_e5a3cdccf35e32 59-63
+src/torchturbo/engine/backends/fsdp2/backend.py
+  s_6abb46b7ffff8a::t_12e52f6b941f18 142
+src/torchturbo/engine/backends/fsdp2/config.py
+  s_6abb46b7ffff8a::t_30cd981d8b15b0 57-64,69,83,86-87,95-99
+src/torchturbo/engine/backends/fsdp2/optimizers/memory.py
+  s_6abb46b7ffff8a::t_ca963d1143919b 184
+src/torchturbo/engine/backends/fsdp2/optimizers/muon.py
+  s_6abb46b7ffff8a::t_71ef010a58ff6b 1222,1337,1346-1350,1353
+src/torchturbo/engine/optimizers/container.py
+  s_6abb46b7ffff8a::t_34dc288c90dcfb 81,192-197,200-208
+tests/unit_tests/adapters/llamafactory_v0/test_config.py
+  s_6abb46b7ffff8a::t_8e320430d2dcb8 265-291
+tests/unit_tests/engine/backends/fsdp2/test_adamw_swap_checkpoint.py
+  s_6abb46b7ffff8a::t_fa617ac6b1676d 18,27,50,79-80,91,101-102,105,107-109,114,118,120,122-123,125-136,163-165,195,202,207,213,218-219,225-226
+tests/unit_tests/engine/backends/fsdp2/test_optimizer_memory.py
+  s_6abb46b7ffff8a::t_57a0bedd9b1b2c 1,294,300-301,304,306,310-311
+tests/unit_tests/engine/test_config.py
+  s_6abb46b7ffff8a::t_3562e64fc7b66a 321,331-332,335,338-343,372,378-380
+tests/unit_tests/engine/test_engine_config_loading.py
+  s_6abb46b7ffff8a::t_1a417b011f6362 615,669
+tests/unit_tests/engine/test_muon_optimizer.py
+  s_6abb46b7ffff8a::t_f5413f34c5c263 2667-2691,4092-4095,4127,4149
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.8.3",
+  "base_commit_sha": "ee74099ae6d5b92967a47ff0b39849b3c72f8356",
+  "prompts": {},
+  "sessions": {
+    "s_6abb46b7ffff8a": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b7e3-822a-7ca0-b4fb-436e4f47298e",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  },
+  "trace_turns": {
+    "t_02c4acb19d4343": 1,
+    "t_14bdd91483093c": 7,
+    "t_27bcdda9ebd103": 1,
+    "t_619ab82cf7ebc6": 7,
+    "t_c6b6593c142b87": 8,
+    "t_f79939ab9101cc": 7
+  }
+}

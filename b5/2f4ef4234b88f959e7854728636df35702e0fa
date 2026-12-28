@@ -1,0 +1,47 @@
+src/torchturbo/models/qwen4_exp/configuration_qwen4_exp.py
+  s_304908b024f30e::t_7d6e3e36c2115f 135-136,311-320
+src/torchturbo/models/qwen4_exp/mfu.py
+  s_304908b024f30e::t_75921c4c5f83e9 86,96-111,144
+src/torchturbo/models/qwen4_exp/model.py
+  s_ec5cdc4eaeb645::t_838bf2769e9444 4-5,18,22-26,33,63-98,183,204,211,224-254,333-344,355
+src/torchturbo/models/qwen4_exp/modeling_qwen4_exp.py
+  s_ec5cdc4eaeb645::t_d7b8cf9ff89095 24,1350-1411,1422,1474-1475,1547,1553,2431,2452,2464-2466,2471-2476,2479-2504,2592-2597,2611,2620-2631,2661,2704
+tests/models/qwen4_exp/test_mtp.py
+  s_ec5cdc4eaeb645::t_18515d10e867be 1-533
+tests/models/qwen4_exp/test_multimodal_distributed.py
+  s_22106bda57361d::t_ee18431cd44268 31,57,62,64,98,101-102,180-181,189-190,232-233,259,261,265
+tests/models/qwen4_exp/test_parallel_plan.py
+  s_22106bda57361d::t_3de25088631ac7 31-35,37-38,51-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "b52f4ef4234b88f959e7854728636df35702e0fa",
+  "prompts": {},
+  "sessions": {
+    "s_22106bda57361d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a27e32-fe26-72d0-ac73-76250dee795f",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    },
+    "s_304908b024f30e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a273e9-0960-7e33-b529-a082629f6ecb",
+        "model": "gpt-6.3-astra-openai"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    },
+    "s_ec5cdc4eaeb645": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a282e5-83e0-79b0-ad7b-c3c3fb05b60e",
+        "model": "gpt-6.3-astra-azure"
+      },
+      "human_author": "chenxiao <Jaychou1620@Gmail.com>"
+    }
+  }
+}

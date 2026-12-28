@@ -1,0 +1,142 @@
+src/torchturbo/engine/backends/fsdp2/backend.py
+  s_328975f998e5c5::t_cef3e3edcb1d92 1639-1644
+  s_328975f998e5c5::t_34082e6237a9bd 32,95-99,473
+  s_328975f998e5c5::t_e4a9845582a930 4,1123,1634-1638,1645-1660,1786-1794,1814,1987,2009-2031
+  s_328975f998e5c5::t_13638a818ff019 474
+src/torchturbo/models/qwen3_5_moe_text/modeling_qwen3_5_moe_text.py
+  s_328975f998e5c5::t_34082e6237a9bd 8
+  s_328975f998e5c5::t_26040ae65190d7 49,96
+  s_328975f998e5c5::t_909fc3f3385f8a 99-102
+src/torchturbo/engine/peft/__init__.py
+  s_328975f998e5c5::t_13638a818ff019 198
+  s_328975f998e5c5::t_4298c573b33a39 43-44,98-100,102-104,141-142,159,164,188-190,199
+tests/engine/test_qk_clip_distributed.py
+  s_328975f998e5c5::t_28f3e691ae2c54 447,488
+tests/models/bailing_moe_v3_vl/test_model.py
+  s_328975f998e5c5::t_ff8f33f73f0dc6 4,663-717,763-769,771-786
+src/torchturbo/models/modules/lm_head.py
+  s_328975f998e5c5::t_35dae46eeb9b42 1-10
+  s_328975f998e5c5::t_13638a818ff019 11-15,17-18,34-37
+  s_328975f998e5c5::t_34082e6237a9bd 16,19-33,38
+src/torchturbo/engine/backends/base.py
+  s_328975f998e5c5::t_5445330cb6b82d 6,252-256
+  s_328975f998e5c5::t_cef3e3edcb1d92 257-262
+src/torchturbo/engine/args.py
+  s_328975f998e5c5::t_4c79f971d91007 121-124,188,461-469,867
+src/torchturbo/models/qwen3_5/modeling_qwen3_5.py
+  s_328975f998e5c5::t_909fc3f3385f8a 2081-2084
+  s_328975f998e5c5::t_34082e6237a9bd 45
+  s_328975f998e5c5::t_bf19f0a8ab8927 980,985,989,1982,2078
+src/torchturbo/models/qwen3_5/swift_template.py
+  s_328975f998e5c5::t_69471275d1d883 17
+tests/models/deepseek_v4/test_mtp.py
+  s_328975f998e5c5::t_63e32e0d5d56bf 14,56-71,289-298
+tests/engine/peft/test_lm_head_lora.py
+  s_328975f998e5c5::t_dbf5f955d34196 1-11,13-53
+  s_328975f998e5c5::t_a0f38116468e5c 12
+tests/engine/backends/fsdp2/test_backend_plan.py
+  s_328975f998e5c5::t_5840b137d3a4ee 64,215-244,249-255
+  s_328975f998e5c5::t_d8534c525ee9db 21,256-257
+  s_328975f998e5c5::t_7b2d53889e00f1 245-248
+tests/models/qwen3_5/test_mtp.py
+  s_328975f998e5c5::t_27962806474d11 15,83,88,108-109,112,115-117,155-169,181-186,197,201-208
+src/torchturbo/engine/config.py
+  s_328975f998e5c5::t_cdacc1dad2c979 56,381,398-401,878,949-950,1306-1307,1315
+tests/engine/test_freeze.py
+  s_328975f998e5c5::t_104040f75ee29a 10-11,60-88
+tests/engine/test_config.py
+  s_328975f998e5c5::t_0a72dc1c9ae39c 519-520,652,660,672,679-680
+src/torchturbo/models/modules/__init__.py
+  s_328975f998e5c5::t_34082e6237a9bd 3-4,10
+tests/engine/test_args.py
+  s_328975f998e5c5::t_19094b4c6d2bd1 232-233,236-237
+tests/engine/test_engine_config_loading.py
+  s_328975f998e5c5::t_b3355ccf4ad9ca 602,828-833,835-837,840
+src/torchturbo/models/base.py
+  s_328975f998e5c5::t_88d7ea3147e58d 216,218-220,222-227
+README_zh.md
+  s_328975f998e5c5::t_b0883f609c08d3 331,338-349,352
+README.md
+  s_328975f998e5c5::t_83ceeb44e79173 381,388-405,409
+src/torchturbo/models/qwen3_5_moe/modeling_qwen3_5_moe.py
+  s_328975f998e5c5::t_34082e6237a9bd 47
+  s_328975f998e5c5::t_bdb067b36b9db6 1520,1525,1529,2302,2395
+  s_328975f998e5c5::t_909fc3f3385f8a 2398-2401
+src/torchturbo/models/bailing_hybrid/modeling_bailing_moe_v3.py
+  s_328975f998e5c5::t_34082e6237a9bd 54
+  s_328975f998e5c5::t_cb1244cb74d034 1359,1513,1517,1636,1678,1697
+  s_328975f998e5c5::t_909fc3f3385f8a 1698-1700
+src/torchturbo/models/bailing_hybrid/model.py
+  s_328975f998e5c5::t_51971aa27467c0 1-3,8,18,32-49
+src/torchturbo/engine/peft/lora.py
+  s_328975f998e5c5::t_5e09666dd2d553 1,44,46,56-68
+tests/engine/backends/fsdp2/test_mtp_grad_distributed.py
+  s_328975f998e5c5::t_b0dfa166507423 78
+  s_328975f998e5c5::t_4f1e16a6f34275 1-77,79-107
+tests/adapters/msswift/test_config.py
+  s_328975f998e5c5::t_278b565ccd96e8 594-595
+  s_328975f998e5c5::t_b0dfa166507423 576-579,581,585-590
+  s_328975f998e5c5::t_7b2d53889e00f1 17,574-575,580,582-584,591-593
+  s_328975f998e5c5::t_eb2dc2074bfd7a 58
+src/torchturbo/adapters/llamafactory_v0/patches.py
+  s_328975f998e5c5::t_797934c602b376 13,925-929,931
+  s_328975f998e5c5::t_cef3e3edcb1d92 930,932
+tests/engine/backends/fsdp2/test_mtp_loss.py
+  s_328975f998e5c5::t_f157c73a48de68 76-84,86,94-95,98-99,113,115-116
+  s_328975f998e5c5::t_37593ba056f07e 112,114
+  s_328975f998e5c5::t_4066d74c1f0ea5 85,87-90,92-93,96-97,100-111,117-121
+  s_328975f998e5c5::t_6ac06b5f68f168 1-17,62-75,122-209,314-320
+  s_328975f998e5c5::t_a0f38116468e5c 18-61,210-313
+  s_328975f998e5c5::t_1e32b2ed0623c5 91
+scripts/runs/config_example.yaml
+  s_328975f998e5c5::t_4f939bf0529a8f 127-128
+src/torchturbo/models/deepseek_v4/mtp.py
+  s_328975f998e5c5::t_01865c555e0e99 541,564-565
+tests/models/qwen3_5/test_vision_balance_swift.py
+  s_328975f998e5c5::t_f50c2a4fb07c9c 99-111
+tests/engine/backends/fsdp2/test_chunked_loss.py
+  s_328975f998e5c5::t_94136c6357cb46 17,35
+src/torchturbo/models/bailing_moe_v3_vl/modeling_bailing_moe_v3_vl.py
+  s_328975f998e5c5::t_34082e6237a9bd 67,2133,2252,2258,2816,2831,2847
+  s_328975f998e5c5::t_c1bd856c25afe6 2848
+src/torchturbo/models/bailing_moe_v3_vl/model.py
+  s_328975f998e5c5::t_30f88dae7346c0 97-104,108-109
+tests/adapters/llamafactory_v0/test_patches.py
+  s_328975f998e5c5::t_7b2d53889e00f1 6,18,100-101,128,131-132,143-145
+  s_328975f998e5c5::t_b0dfa166507423 126-127,133,141-142
+src/torchturbo/adapters/msswift/trainer.py
+  s_328975f998e5c5::t_cef3e3edcb1d92 44,46
+  s_328975f998e5c5::t_797934c602b376 17,39-43,45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "483389ccc5df11441fe19d8f956e29603514d254",
+  "prompts": {},
+  "sessions": {
+    "s_328975f998e5c5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23637-cf16-71f1-89f5-1c7e28053984",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": null
+    }
+  },
+  "trace_turns": {
+    "t_13638a818ff019": 61,
+    "t_1e32b2ed0623c5": 16,
+    "t_34082e6237a9bd": 51,
+    "t_37593ba056f07e": 61,
+    "t_4066d74c1f0ea5": 16,
+    "t_5840b137d3a4ee": 16,
+    "t_797934c602b376": 62,
+    "t_7b2d53889e00f1": 62,
+    "t_909fc3f3385f8a": 51,
+    "t_a0f38116468e5c": 16,
+    "t_b0dfa166507423": 16,
+    "t_cef3e3edcb1d92": 16,
+    "t_eb2dc2074bfd7a": 62,
+    "t_f157c73a48de68": 61
+  }
+}
